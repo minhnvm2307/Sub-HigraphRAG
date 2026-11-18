@@ -1643,3 +1643,327 @@ Mục tiêu: lặp lại Table 6 của Cattaneo et al. (2511.04473), vốn đo t
   - **%SP trong GT** của Freebase thấp hơn Wikidata ngay từ 1 hop (34–59 so với 91): nhãn SP trên Freebase lẫn nhiều cạnh ngoài gold, do có cạnh song song và đường tắt qua CVT / type.
   - Ở CWQ 3 hop, #SP (12.3) nhỏ hơn 2 hop (23.4). Nghĩa là SP đi đường tắt ngắn hơn chain gold, nên không chứa trail gold.
 - **Hệ quả:** cùng kết luận Table 4 của paper (train bằng gold tốt hơn train bằng SP), nên đây không phải đóng góp mới của mình. Bảng này chỉ là bằng chứng rằng hiện tượng đó cũng có trên Freebase. 2×2 (nhãn × kiến trúc): mới có 3 ô, còn thiếu DDE + nhãn v2.
+
+## EXP-49 — Chuyển trọng tâm sang QA: khôi phục hậu xử lý, bỏ phiếu giữa các prompt (11-07)
+- **Quyết định của user (11-07):**
+  - Mục tiêu duy nhất từ giờ là tối ưu QA.
+  - Rút lại nhận xét 10-23 rằng "hậu xử lý là cheat". R0 (câu hỏng thì thay bằng điểm cuối của chain hạng 1) và lever(1) (đáp án LLM nằm trên chain hạng 1 thì mở rộng sang các anh em trong context) trở lại là phương pháp hợp lệ.
+  - Số đã đo ở EXP-45 / 10-23 vẫn giữ:
+    - WebQSP: lever(1) m=0 + φ cho F1 76.9 (gốc 73.1).
+    - CWQ: R0 cho Hit-ans +1.9, Hit gốc +0.25 (CI chứa 0); lever(1) lỗ F1 ở mọi m.
+  - Ngưỡng m chỉ được chỉnh trên val.
+- **Bỏ phiếu giữa prompt T0 / P1 / P2**, miễn phí trên prediction bf16 có sẵn (`corrected_qa/rbf_{T0,P1,P2}_k100_*`), chấm trên dòng `ans:`. Script ở scratchpad `prompt_vote.py`.
+
+  | | P2 (tốt nhất) | Bỏ phiếu ≥ 2/3 | Hợp 3 prompt | Oracle: prompt tốt nhất cho từng câu |
+  |---|---|---|---|---|
+  | WebQSP Hit / F1 | 87.5 / 73.1 | 87.4 / 73.6 | 92.7 / 72.3 | 92.7 / 81.8 |
+  | CWQ Hit / F1 | 64.5 / 56.2 | 65.0 / **57.6** | 76.6 / 56.5 | 76.6 / 68.0 |
+
+  → Bỏ phiếu thêm +1.4 F1 trên CWQ mà không cần gọi LLM thêm. Dư địa lớn nằm ở chọn đáp án: có 76.6% câu CWQ mà ít nhất một prompt đưa ra đáp án đúng, trong khi Hit của paper là 67.2. Hướng tiếp theo là sinh nhiều ứng viên, rồi có bước kiểm chứng và chọn (self-consistency, verifier).
+- **REL-RAG và agentic:** bản thân paper không có reasoner agentic.
+  - Phụ lục E chỉ so với các phương pháp agent (Table 6): DoG 91.4 / 76.2 Hit; PoG 87.3 / 75.0; KARPA 72.1 / 91.2 · 61.5 / 78.4.
+  - Table 7 so chi phí: REL-RAG 1 lời gọi LLM, ToG 13.2.
+  - Cấu hình reasoner của chính tác giả (code): prompt dạng path, "think step by step", beam 5.
+
+## EXP-50 — QA lab: tuning prompt và phương pháp reasoning trên subset câu hay sai (DeepInfra fp8, CoreWeave bf16), 11-07
+- **Code:** `reason/qa_lab.py`.
+  - Dựng subset, cache mọi lời gọi LLM, có giới hạn ngân sách.
+  - Phương pháp: P2 / P1 / T0, vote3, sc5, verify, verify2, chain (kiểu KARPA), P2h, vote3h, sc5h.
+  - Context: top-100 RBF + BGE + WL v2, giống `corrected_qa/rbf_*`.
+  - Script ước lượng toàn tập ở scratchpad `qa_project.py`.
+- **Subset:** câu mà P2 bf16 sai, ≥ 3/5 run đã lưu cũng sai, và đáp án có trong top-100, cộng nhóm đối chứng (P2 bf16 đúng).
+  - CWQ: 120 sai + 160 đối chứng.
+  - WebQSP: 60 sai + 40 thiếu đáp án (F1 < 0.5) + 120 đối chứng.
+  - So với P2 **chạy lại trên cùng endpoint**. Ước lượng toàn tập = tổng theo nhóm của (tỷ trọng pool × Δ ghép cặp); các câu ngoài pool coi như không đổi.
+- **Phát hiện:** P2 chỉ hiện 40 path / 30 ứng viên, nên giấu đáp án ở 17% câu sai trên CWQ, 22% trên WebQSP, và cả ở 11% câu đối chứng CWQ. **P2h** = P2 + "Other facts" (các triple top-100 không nằm trên path hiển thị). Hit trên nhóm đáp án bị giấu: CWQ 5 → 40, WebQSP 0 → 31.
+- **Kết quả DeepInfra fp8**, Δ ước lượng trên toàn tập so với P2, Hit / F1 [CI 95%]:
+
+  | Phương pháp | Số lời gọi | CWQ | WebQSP |
+  |---|---|---|---|
+  | **P2h** | 1 | **+4.6 [+1.1, +8.0] / +3.6 [+0.5, +6.6]** | −0.1 / −1.3 |
+  | **vote3h** (P2h + P1 + T0, ≥ 2/3) | 3 | **+4.1 [+0.8, +7.4] / +2.7** | **+3.9 [+1.3, +7.0] / +5.0 [+1.5, +8.4]** |
+  | vote3 (P2 + P1 + T0) | 3 | +0.4 / +0.2 | +2.2 / +4.5 |
+  | sc5 (P2, T = 0.7) / sc5h | 5 | +0.2 / +2.1 · +1.6 / +2.5 | +2.7 / +4.0 · +1.1 / +1.4 |
+  | verify / verify2 (sinh rồi kiểm) | 4 | +0.2 / +0.4 · +1.6 / −0.3 | +1.8 / −3.8 · +2.9 / −0.9 |
+  | chain (LLM chọn chain, 2 bước) | 2 | −2.9 / −2.3 | −1.2 / −3.5 |
+  | T0 | 1 | −4.3 / −4.5 | +1.8 / +4.1 |
+
+  - Verify thu hẹp tập đáp án, làm mất các đáp án đúng nên lỗ F1.
+  - Bước chọn chain chọn sai, làm hỏng câu đúng (CWQ, nhóm đối chứng: −6 Hit).
+- **Pilot CoreWeave bf16** (OpenRouter, 40 câu CWQ): P2 52.5 / 50.6 → P2h 65.0 / 56.8. Cùng chiều với fp8. Chi phí khoảng $0.0007 mỗi lời gọi.
+- **Chi phí:** DeepInfra $0.50, CoreWeave $0.06.
+- **Hạn chế:**
+  - Subset lấy từ tập test và các phương pháp được chọn dựa trên chính subset này, nên số cuối phải đo lại trên toàn bộ test.
+  - Nhóm đối chứng nhỏ (120–160 câu), nên CI rộng.
+
+## EXP-51 — QA toàn bộ test trên Kaggle T4 (vLLM fp16), kiểm chứng EXP-50 (11-08)
+- **Hạ tầng:**
+  - 3 máy Kaggle 2×T4 do user dựng sẵn: vLLM 0.33, fp16, TP2, `max_model_len` 8192, KV khoảng 66k token.
+  - Truy cập qua URL cloudflared công khai, backend `t4a` / `t4b` / `t4c` trong `reason/qa_lab.py`.
+  - Mỗi máy sống tối đa khoảng 12 giờ (một session Kaggle).
+- **Sự cố và cách xử lý:**
+  - Cloudflare cắt request quá 100 s (HTTP 524). → client dùng streaming SSE (`Client._stream`); text giống hệt bản không stream.
+  - P2h với 48 request đồng thời làm tràn KV, dẫn tới preemption liên tục. → 16 request cho P2h, 24 cho các prompt khác.
+  - Trên CWQ, giải mã greedy fp16 hay lặp đến hết `max_tokens` (23% số lời gọi, chiếm 90% token sinh ra).
+    - User đồng ý dùng `max_tokens` 1024 cho CWQ và wq2cwq → `results/qa_lab/t4_mt1024`.
+    - Lời gọi cũ ở 4000 mà tự dừng dưới 1024 token được dùng lại (`--reuse t4`).
+    - Kiểm tra: P2 CWQ ở 4000 → 54.7 F1, ở 1024 → 54.8 (Hit (paper) 62.9 vs 63.0).
+  - WebQSP chạy với `max_tokens` 4000 (`results/qa_lab/t4`).
+- **WebQSP, 1628 câu** (Hit (paper) / Hit-ans / F1):
+  - P2 88.0 / 86.4 / 73.6.
+  - P2h 87.3 / 85.6 / 72.5, tức ΔF1 −1.1.
+  - P1 86.4 / 83.1 / 71.2. T0 86.7 / 84.5 / 73.2.
+  - vote3h: Hit-ans 85.0, F1 73.7 (+0.1).
+  - vote4 (≥ 2/4): Hit-ans 87.0, F1 74.8 (+1.3 [+0.5, +2.1]). **Chọn sau khi đã xem test.**
+  - Oracle (prompt tốt nhất cho từng câu): F1 83.9.
+  - G0 (dừng ở 237 câu): ΔF1 so với P2 −5.3 [−9.2, −0.8].
+  - **Mức tăng vote3h +3.9 / +5.0 ước lượng từ subset EXP-50 không tái hiện được.**
+- **CWQ, 3531 câu, `max_tokens` 1024:**
+  - P2 63.0 / 62.1 / 54.8.
+  - P2h 64.1 / 63.2 / 55.0: ΔHit +1.1 [−0.2, +2.4], ΔF1 +0.2 [−1.0, +1.4].
+  - Mức tăng của P2h co lại khi thêm câu: +3.1 (673 câu) → +2.1 (2305) → +1.1 (đủ tập). Ước lượng từ subset (+4.6) quá lạc quan.
+  - **Hợp P2 ∪ P2h** (2 lời gọi): Hit-ans 70.0 (+7.9 [+7.0, +8.8]), **F1 56.4 (+1.6 [+0.9, +2.4])**. Số đáp án mỗi câu 2.54, P2 là 1.68.
+  - Trên WebQSP, hợp này cho Hit-ans +2.7, F1 +0.2. **Chọn sau khi đã xem test, cần kiểm lại trên val.**
+- **wq2cwq:** P2 57.5 / 56.5 / 48.8 → P2h 60.7 / 59.8 / 51.7 (ΔF1 +2.8 [+1.6, +4.0]).
+- **Kiểm tra ngoài mẫu** (11-09; quy tắc chọn trên một tập, đo trên tập khác):
+  - **vote4** (P2 + P2h + P1 + T0, ≥ 2/4, 4 lời gọi), chọn trên WebQSP, đo trên **CWQ**: Hit-ans 66.1 (+4.0 [+3.1, +4.9]), **F1 57.9 (+3.1 [+2.3, +3.9])**. Tái hiện được.
+  - **Hợp P2 ∪ P2h** (2 lời gọi), chọn trên CWQ, đo trên **wq2cwq**: Hit-ans 67.3 (+10.8), **F1 52.4 (+3.6 [+2.8, +4.4])**. Tái hiện được.
+  - Các phương án khác trên CWQ:
+    - vote3h: F1 +2.5. vote3: F1 +1.4.
+    - Hợp cả 4 prompt: Hit +14.0 nhưng F1 −0.9 (6.5 / 3.96 đáp án mỗi câu).
+    - Oracle: F1 69.0.
+  - Kết quả tốt nhất mỗi tập (F1, so với P2 cùng server):
+    - WebQSP: vote4 74.8 (+1.3).
+    - CWQ: vote4 57.9 (+3.1).
+    - wq2cwq: hợp P2 ∪ P2h 52.4 (+3.6). vote4 chưa đo được vì thiếu P1 / T0 wq2cwq.
+- **Hậu xử lý lọc đáp án theo rank retrieval** (scratchpad `topk_filter*.py`): ΔF1 từ 0 đến −2 trên WebQSP, khoảng 0 trên CWQ.
+  - Đáp án bị lọc phần lớn là đáp án đúng. Rank retrieval không tách được đáp án nhiễu.
+- **Mức trần trên toàn bộ test và theo nhóm nhãn** (scratchpad `ceiling_groups.py`):
+  - Trần Hit / F1, tính trên cả subgraph:
+    - WebQSP 95.8 / 94.4; top-100: 94.1 / 92.1.
+    - CWQ 80.7 / 79.5; top-100: 78.7 / 77.5.
+  - Câu có đáp án trong subgraph nhưng không có nhãn sparqlv2 (WebQSP 63, CWQ 338):
+    - RBF ngang REL-RAG code train bằng SP trên WebQSP (76.2 / 39.1 vs 76.2 / 39.8), hơn trên CWQ (69.2 / 59.6 vs 59.8 / 48.6).
+    - Lúc train các câu này đã dùng nhãn SP (WebQSP train 105, CWQ train 2461), nên sparqlv2 gần như không bị thiệt. Tối đa khoảng +0.5 điểm nếu gán nhãn hoàn hảo.
+  - REL-RAG báo cáo trên 1628 / 3531 câu (paper, Table 5), tức toàn bộ tập test.
+
+## EXP-52 — Ablation 2×2: prior BGE × trọng số WL cho RBF, train WebQSP (11-14)
+- **Thiết lập:** rbfonly, nhãn v2, seed 42, patience 10, mm lúc test. GPU local 1080 Ti, khoảng 20–30 phút mỗi run. Queue: `retrieve/exp_qrdde/logs/abl_bge_wl_1114.sh`. Hai run mới:
+  - `abl_nobge_webqsp`: WL, không BGE;
+  - `abl_nowl_webqsp`: BGE, không WL.
+  Dòng "không cả hai" là run cũ `webqsp_rbfnb_sparql2_s42`. Dòng "BGE + WL" là `abl_pi_full_webqsp`, cùng code mới.
+- Chấm bằng `retrieve/eval.py --subset true` (1,559 / 2,848 câu). Số ghi là ansR@50 / PathHit@50 / Cons-R@50:
+
+  | | WebQSP (ID) | WebQSP → CWQ |
+  |---|---|---|
+  | không BGE, không WL | 93.0 / 92.4 / 59.0 | 87.3 / 65.9 / 39.7 |
+  | chỉ WL | 92.2 / 92.2 / 63.0 | 87.9 / 65.4 / 45.3 |
+  | **chỉ BGE** | **94.0 / 93.0** / 60.3 | **90.5 / 68.0** / 45.2 |
+  | BGE + WL | 93.0 / 92.7 / **65.7** | 90.3 / 62.5 / **49.8** |
+  | BGE + WL, run cũ (`webqsp_rbfnb_bge_wl_sparql2_s42`) | 93.2 / 93.1 / 63.5 | 90.5 / 64.3 / 51.3 |
+
+- **Đọc bảng** (một seed; nhiễu giữa hai lần train cùng cấu hình khoảng 0.2–0.6 ansR@50, xem hai dòng BGE + WL):
+  - **BGE là phần tạo ra mức tăng:** +1.0 ansR@50 ID, **+3.2 khi transfer**, PathHit transfer +2.1.
+  - **WL gần như không giúp ansR** (−0.8 / +0.6). Nó chỉ tăng Cons-R (+4 đến +6), vì trọng số dương theo số nhãn kéo các triple ràng buộc lên. Ghép với BGE thì làm PathHit transfer giảm (68.0 → 62.5).
+  - → Nếu chỉ chọn một thành phần thì giữ **BGE, bỏ WL**: đơn giản hơn và tốt hơn ở ansR / PathHit. WL chỉ đáng giữ nếu cần Cons-R.
+- **Hạn chế:** một seed; chưa chạy setting train CWQ; chưa chạy QA.
+
+- **Cập nhật 11-14 (tối): kiến trúc × BGE, cùng nhãn v2, chấm lại cùng `eval.py --subset true`** (MLP = `webqsp_wl_{gte,bge2}_sparql2_s42` của EXP-41; RBF = `webqsp_rbfnb_sparql2_s42`, `abl_pi_full_webqsp`). ansR@50 WebQSP / transfer · PathHit@50 transfer · nhóm tổ hợp mới (597) / relation chưa thấy (745); script nhóm: `novel_group.py` (scratchpad 3d8557c9):
+
+  | | WebQSP | transfer · PathHit | tổ hợp mới / rel chưa thấy |
+  |---|---|---|---|
+  | SubgraphRAG DDE | — | — | 61.1 / 58.5 |
+  | MLP + GTE | 94.8 | 79.1 · 51.8 | 65.0 / 63.3 |
+  | MLP + BGE | 94.1 | 79.1 · 52.5 | 66.1 / 64.6 |
+  | RBF + GTE | 93.0 | 87.3 · 65.9 | 84.5 / 80.5 |
+  | RBF + BGE | 93.0 | 90.3 · 62.5 | 87.7 / 87.4 |
+  | (RBF chỉ BGE, không WL) | 94.0 | 90.5 · 68.0 | 88.5 / 86.8 |
+
+  - Kiến trúc (không BGE): +8.2 transfer, +19.5 tổ hợp mới. BGE: 0.0 / +1.1 trên MLP, +3.0 / +3.2 trên RBF. → lợi ích BGE đi qua nhân tử theo relation. Đã đưa vào paper (bảng 2b, §3.9); WL không báo cáo trong paper (chỉ ghi chú phụ lục cài đặt).
+
+## EXP-53. SubgraphRAG DDE train bằng nhãn SPARQL v2 (ô cuối bảng nhãn × kiến trúc, 11-15)
+
+- **Thiết lập:** `train_retriever.py --dataset webqsp --feat dde --labels v2 --pos_weight none --rel_prior none --seed 42`, patience 10, best ở epoch 58. GPU local 1080 Ti. Run `retrieve/exp_qrdde/runs/dde_v2_webqsp/`, queue `logs/dde_v2_1115.sh`. Lần trước (10-16, Kaggle, docs/12 §17) DDE chỉ được train bằng nhãn SPARQL v1: 92.1 / 70.7.
+- **Kết quả** (`retrieve/eval.py --subset true`, ansR@50 · PathHit@50 · Cons-R@50):
+  - WebQSP: 92.3 · 92.5 · 55.7 (ansR@10/20/30: 77.9 / 85.2 / 88.6).
+  - WebQSP → CWQ: 72.8 · 46.7 · 17.1.
+- **Theo nhóm câu CWQ** (`novel_group.py`, ansR@50, chain đã thấy 1,349 / tổ hợp mới 597 / relation chưa thấy 745):
+
+  | | Nhãn | Đã thấy | Tổ hợp mới | Rel chưa thấy |
+  |---|---|---|---|---|
+  | DDE (`webqsp_dde`) | SP | 80.8 | 61.1 | 58.5 |
+  | DDE (`dde_v2_webqsp`) | v2 | 89.3 | 57.4 | 52.2 |
+  | MLP (`webqsp_wl_gte_sparql2_s42`) | v2 | 93.3 | 65.0 | 63.3 |
+  | RBF (`webqsp_rbfnb_sparql2_s42`) | v2 | 93.8 | 84.5 | 80.5 |
+
+- **Đọc:** đổi SP → v2 tăng DDE +1.9 ID, +2.8 transfer. Toàn bộ phần tăng nằm ở chain đã thấy (+8.5); ở tổ hợp mới nhãn v2 còn làm giảm (−3.7). Cùng nhãn v2, RBF hơn DDE +14.5 transfer, +27.1 tổ hợp mới. Đã điền vào Bảng 2b / 2c và bảng nhóm câu trong `paper/02_experiments.md`.
+- **Hạn chế:** một seed.
+
+## EXP-54. File của tác giả REL-RAG: nhãn GPT-4o teacher và retrieval K_100 (11-16)
+
+> **Đính chính 11-16:** thư mục `teacher_GPT4o_labels/.../K_80_M_120` **không phải nhãn**. Tên thư mục trùng đúng mẫu `K_{k}_M_{m}` mà `RAPL/model_inference.py` dùng để ghi output của `Trainerv3.decoding(way='normal')`: K = 80 topic node lấy mẫu, N = 3, M = 120 path giữ lại theo xác suất. "teacher_GPT4o" là nguồn nhãn train (retriever train bằng nhãn GPT-4o), còn file là **output retrieval trên test**. Ở `way='normal'`, decode gộp thêm topic node từ nhãn test (rò rỉ đã ghi ở EXP-31). Nhãn GPT-4o thật (chọn từ ứng viên SP, tối đa 10 path, trên train) không có trong bộ file này. Bảng "nhãn teacher" bên dưới vì vậy **không dùng được để so nhãn**; chỉ đọc nó như metric của một output retrieval có kích thước thay đổi.
+
+- **Dữ liệu tác giả gửi:** `relrag/data/teacher_GPT4o_labels/{webqsp-webqsp,cwq-cwq}/K_80_M_120/sample_i.txt` và `relrag/data/relrag_prediction_author/{webqsp,cwq}/K_100/sample_i.txt`. Mỗi file là prompt QA, mỗi dòng một path `e0 -> r1 -> e1 [-> r2 -> e2 ...]`. Cả hai bộ đều là **tập test** (WebQSP 1,638 / 1,639 file, CWQ 3,531), khớp 100% với test id theo câu hỏi. Không có file nhãn train.
+- **Script:** `relrag/author_files.py` (parse), `relrag/analyze_author_files.py` (chạy từ `retrieve/`; xuất `relrag/data/relrag_prediction_author/{ds}_K100.pth`, thứ tự triple = thứ tự dòng trong file, path 2 bước tách thành 2 triple). Chấm retrieval bằng `retrieve/eval.py`.
+- **Nhãn teacher so với truy vấn gold SPARQL** (cùng định nghĩa target với PathHit: chain ∪ ràng buộc; nhãn v2 chính là các trail của target này, nên v2 có precision / PathHit = 100 theo định nghĩa). Trên các câu có target gold (WebQSP 1,496; CWQ 2,510):
+
+  | Tập | Nhãn | #triple/câu (median) | Precision | Recall gold | PathHit | Cons-R | chứa đáp án |
+  |---|---|---|---|---|---|---|---|
+  | WebQSP | GPT-4o teacher (tác giả) | 26.1 (14) | 40.6 | 82.7 | 89.8 | 10.9 | 95.9 |
+  | WebQSP | SP | 11.7 (3) | 77.3 | 75.4 | 94.2 | 0.0 | 100 |
+  | WebQSP | GPT-4o (SubgraphRAG release) | 5.2 (4) | 54.9 | 71.1 | 79.5 | 16.0 | 94.5 |
+  | CWQ | GPT-4o teacher (tác giả) | 33.6 (27) | 22.9 | 38.2 | 43.5 | 10.8 | 74.1 |
+  | CWQ | SP | 8.9 (3) | 49.9 | 25.4 | 48.0 | 8.4 | 100 |
+  | CWQ | GPT-4o (SubgraphRAG release) | 4.4 (3) | 46.5 | 30.7 | 33.8 | 25.0 | 82.3 |
+
+  - Theo hop gold, chỉ 34–39% (WebQSP) và 10–13% (CWQ) path teacher kết thúc ở đáp án gold. CWQ 3–4 hop: PathHit 0, precision 5–8%.
+- **Retrieval, `eval.py --subset true`** (ansR@10 / @50 · PathHit@50 / @100 · Cons-R@50):
+
+  | | WebQSP (1,559) | CWQ (2,848) |
+  |---|---|---|
+  | SubgraphRAG official | 74.4 / 90.4 · 84.1 / 90.1 · 11.5 | 67.9 / 86.2 · 67.4 / 78.0 · 39.9 |
+  | REL-RAG, file tác giả | 64.0 / 86.5 · 81.4 / 88.2 · 18.9 | 64.3 / 87.6 · 47.1 / 55.3 · 17.4 |
+  | REL-RAG, mình chạy checkpoint tác giả (BENCHMARK §6.1) | — / 89.9 · 89.1 / 92.8 · 37.9 | — / 80.8 · 45.5 / 49.3 · 12.3 |
+  | RBF + BGE (`{ds}_rbfnb_bge_wl_sparql2_s42`) | 80.2 / 93.2 · 93.1 / 96.8 · 63.5 | 83.9 / 95.1 · 85.7 / 90.8 · 65.2 |
+  | RBF + BGE + φ (`abl_bce_stop_scratch_{ds}`) | 81.3 / 94.6 · 94.4 / 97.4 · 36.3 | 82.3 / 94.2 · 84.0 / 88.5 · 57.1 |
+
+  - Full test (`--subset false`) ansR@50: SubgraphRAG 86.0 / 69.5, file tác giả 82.3 / 70.6, RBF + BGE 88.7 / 76.7.
+- **Đọc:**
+  - ~~Nhãn teacher nhiễu hơn SP~~ (rút lại, xem đính chính ở đầu mục: đây là output retrieval, không phải nhãn).
+  - File tác giả lệch so với lần mình chạy checkpoint của họ: WebQSP −3.4 ansR@50, CWQ **+6.8**. PathHit CWQ gần như giống (47.1 so với 45.5). Bảng chính nên dùng file tác giả cho dòng REL-RAG CWQ để công bằng.
+  - Dù dùng file tác giả, RBF + BGE vẫn hơn ở mọi cột: CWQ ansR@50 +7.5, PathHit@50 +38.6; WebQSP +6.7 / +11.7.
+- **Chưa rõ:** thứ tự dòng trong file K_100 có phải thứ hạng điểm hay thứ tự decode (ansR@10 thấp: 64.0 so với 74.4 của SubgraphRAG). Nếu không phải thứ hạng thì chỉ cột @100 là so được.
+- **Bổ sung 11-16: ansR / ansHit / SP-R @50, @100** (`relrag/score_author_full.py`, chạy từ `retrieve/`; tập con câu có đáp án trong subgraph; SP-R trên câu có SP):
+
+  | | WebQSP ansR@50/100 · ansHit@50/100 · SP-R@50/100 | CWQ ansR@50/100 · ansHit@50/100 · SP-R@50/100 |
+  |---|---|---|
+  | SubgraphRAG official | 90.4 / 94.4 · 94.6 / 97.0 · 82.3 / 87.8 | 86.2 / 91.4 · 87.8 / 92.6 · 66.3 / 74.5 |
+  | REL-RAG file tác giả | 86.5 / 93.2 · 91.1 / 95.8 · 79.8 / 86.8 | 87.6 / 93.0 · 88.5 / 93.4 · 63.9 / 71.6 |
+  | RBF + BGE | 93.2 / 96.8 · 95.5 / 98.1 · 83.3 / 87.9 | 95.1 / 97.3 · 95.5 / 97.6 · 65.1 / 70.5 |
+  | RBF + BGE + φ | 94.6 / 97.5 · 97.2 / 98.7 · 84.3 / 88.7 | 94.2 / 96.6 · 94.7 / 96.8 · 66.3 / 71.8 |
+
+- **Trần Hit từ retrieval của file tác giả** (câu có ít nhất một đáp án trong top-k, chia cho toàn bộ test): WebQSP @50 **86.6** (1,420 / 1,639; 87.2 trên 1,628 câu có đáp án), @100 91.1; CWQ @50 71.4, @100 75.4. Paper báo Ours(P) + Llama-8B @50: WebQSP Hit **88.8**, CWQ 67.2. WebQSP vượt trần retrieval 1.6–2.2 điểm, nên ít nhất phần đó đến từ kiến thức sẵn có của LLM hoặc cách chấm Hit (khớp chuỗi lỏng), không phải từ triple retrieve được.
+- **Chấm lại K_80_M_120 như output retrieval** (toàn bộ triple của file, kích thước thay đổi; tập con câu có đáp án trong subgraph; export `relrag/data/teacher_GPT4o_labels/{ds}_K80_M120.pth`):
+  - WebQSP: 27.4 triple/câu (median 15); ansR 90.6, ansHit 95.1, SP-R 83.1, PathHit 89.8; ansHit trên toàn test 90.4.
+  - CWQ: 32.6 triple/câu (median 22); ansR 71.1, ansHit 74.2, SP-R 57.9, PathHit 43.5; ansHit trên toàn test **59.8**.
+  - Khớp với lần mình tự chạy decode của tác giả (EXP-31, K = 800, M = 1200): WebQSP 91.1 / 95.2, CWQ (cwq.pt) 72.2 / 75.0. Nên đây đúng là output path-decoding của checkpoint tác giả.
+  - Nếu Ours(P) trong paper dùng output này làm input QA thì trần Hit từ retrieval là 90.4 (WebQSP) và 59.8 (CWQ), so với Hit paper báo 88.8 và **67.2**: CWQ vượt trần 7.4 điểm. Cần hỏi tác giả file nào là input QA của Ours(P).
+
+## EXP-55. QA trên output K_80_M_120 của tác giả REL-RAG, đúng pipeline QA của tác giả (11-17)
+
+> **11-17 (sau): bỏ toàn bộ kết quả max_tokens 500 dưới đây** (người dùng quyết định; file đã xoá). 500 token cắt 20–32% câu trả lời (REL-RAG 20.5% / 26.1%, RBF WebQSP 31.9%), nên số parsed / judge vô nghĩa và bất lợi cho context lớn. Chạy lại cả REL-RAG K80M120 và RBF top-100 với `--max_tokens 3000`: `reason/logs/relrag_k80m120_tok3000_1117.sh` → `reason/results/relrag_k80m120_tok3000/`, `reason/logs/rbf_top100_authorqa_tok3000_1117.sh` → `reason/results/rbf_top100_authorqa/{ds}/samples/answers_tok3000/`. Số dưới chỉ để tham khảo lịch sử.
+
+- **Thiết lập:** `rapl_faithful/generate_answers_vllm.py` = `RAPL/generate_answers_llama31_8b.py` qua vLLM (2 server Llama-3.1-8B-Instruct, context 8,192): prompt = file sample + `post_str` của tác giả, chat template HF, greedy, repetition_penalty 1.25, max_tokens 500, seed 1. Tác giả dùng beam 5 bf16 (khác biệt duy nhất). Không prompt nào phải cắt. Chấm `rapl_faithful/score_answers.py` (matching chuỗi con sau chuẩn hoá SQuAD; mọi câu test tính, file thiếu = 0). Queue `reason/logs/relrag_k80m120_qa_1117.sh`, output `reason/results/relrag_k80m120/{ds}/`.
+- **Kết quả** (Hit_saved = đáp án gold có ở đâu đó trong prompt + câu trả lời; Hit_answer = trong phần trả lời; parsed = dòng "The answer is"):
+
+  | | n | Hit_saved | Hit_answer | Hit_parsed | Macro-F1 parsed | Trần ansHit retrieval (EXP-54) | Paper Ours(P) Hit / F1 |
+  |---|---|---|---|---|---|---|---|
+  | WebQSP | 1,639 (1 file thiếu) | 93.7 | 84.8 | 60.5 | 47.1 | 90.4 | 88.8 / 77.3 |
+  | CWQ | 3,531 | 73.1 | 58.5 | 38.2 | 32.9 | 59.8 | 67.2 / 56.8 |
+
+- **Ghi chú:** 336 / 1,638 (WebQSP) và 923 / 3,531 (CWQ) câu trả lời bị cắt ở 500 token; 11.6% / 17.6% không có dòng "The answer is", nên parsed thấp. Hit_answer CWQ (58.5) nằm dưới trần retrieval (59.8), còn Hit paper (67.2) cao hơn trần 7.4 điểm và chỉ nằm dưới Hit_saved (73.1, có tính cả prompt). Paper không công bố cách chấm.
+
+### EXP-55b. Chạy lại max_tokens 3000 + prompt SubgraphRAG (11-17)
+
+- **Prompt tác giả, max_tokens 3000** (streaming SSE để tránh Cloudflare 524). Kết quả gom vào `reason/results/authorqa_tok3000/*.jsonl` (`rapl_faithful/pack_answers.py`); thư mục txt từng câu đã xoá. CWQ dừng ở 225 câu theo quyết định người dùng. 74 (REL-RAG) / 104 (RBF) câu chạm 3000 token đều là vòng lặp vô nghĩa do repetition_penalty 1.25, không phải bị cắt.
+- **Prompt tác giả không hợp để chấm:** model viết CoT tự do; 107 câu không có dòng "The answer is", dòng đó thường chỉ 1 đáp án hoặc 1 câu; 23% câu có gold trong phần suy luận nhưng không trong dòng đáp án. Hit_answer (86.0) thổi phồng (tính cả tên nhắc trong suy luận), Hit_parsed (64.1) đánh thấp. Judge input = item dòng đáp án, không có dòng → dòng cuối (`rapl_faithful/to_judge_jsonl.py`).
+- **Kết quả WebQSP** (judge gpt-4o-mini v1h):
+
+  | | Prompt | n | judge Hit / F1 | match Hit / F1 |
+  |---|---|---|---|---|
+  | REL-RAG K80M120 | tác giả | 1,639 | 71.3 / 52.9 | 65.0 / 50.3 |
+  | RBF top-100 | tác giả | 1,639 | 71.8 / 54.3 | 66.6 / 52.2 |
+  | REL-RAG K80M120 | SubgraphRAG T0 (`qa_lab.py`, ctx `rrwq`) | 1,628 | **85.0 / 70.9** | 80.8 / 69.4 |
+  | RBF top-100 | SubgraphRAG T0 (Bảng 5, server cũ) | 1,628 | 88.2 / 74.7 | — |
+  | REL-RAG paper Ours(P) | — | — | 88.8 / 77.3 | — |
+
+- **Kết luận:** prompt tác giả kéo cả hai hệ xuống ~71; số 88.8 của paper không tái lập được bằng output K80M120 + Llama-8B dưới cả hai prompt (T0: thấp hơn 3.8 Hit). RBF T0 không chạy lại trên cùng server (người dùng bỏ qua, chênh server ~2–3 điểm theo ghi chú cũ). CWQ T0 REL-RAG: `reason/logs/t0_relrag_cwq_1117.sh` → `reason/results/qa_lab/v1117/T0_rrcwq_full.jsonl`.
+- **CWQ T0 REL-RAG (dở):** server vLLM hết hạn lúc ~20h, xong 2,699 / 3,531 câu (resumable: thêm URL mới vào `BACKENDS` v17a/v17b rồi chạy lại `reason/logs/t0_relrag_cwq_1117.sh`). Tạm thời trên 2,699 câu: judge **54.2 / 45.4**, match 49.6 / 42.8 (paper 67.2 / 56.8; RBF T0 Bảng 5: 64.0 / 54.9). Judge tổng chi $2.13.
+- **CWQ T0 REL-RAG (đủ 3,531 câu, 11-17 23h, server mới `v17a`):** judge **52.6 / 43.6**, match 46.7 / 40.4 (paper 67.2 / 56.8; RBF T0 Bảng 5: 64.0 / 54.9). Thấp hơn paper 14.6 Hit, khớp trần ansHit retrieval 59.8 (EXP-54). Judge tổng chi $2.14.
+
+## EXP-56. Bảng retrieval chính của paper, bản v3: Ans / GQ / Path, Ours có φ (11-18)
+- **Quyết định của người dùng:** bỏ SP và GPT recall khỏi bảng chính, vì đó là nhãn heuristic và SP là target train của SubgraphRAG. Thay bằng answer recall và các metric theo gold query (SPARQL v2).
+  - "Ours" = cấu hình mặc định có stop head φ: `abl_bce_stop_scratch_{ds}` (BGE + WL + nhãn v2 + φ, seed 42, 1.64M tham số).
+  - REL-RAG trong distribution lấy output `K_80_M_120` của tác giả; transfer lấy checkpoint của tác giả.
+  - Không train thêm.
+- **Script:** `retrieve/paper_main_table.py` → `retrieve/runs_paper_main_table.txt`. Ba metric, tính trên câu có đáp án trong subgraph:
+  - **GQ** = recall của triple nhãn `sparqlv2_test.pkl` (chain ∪ constraint).
+  - **Path** = PathHit của `eval.py`.
+- **K = 100, Ans / GQ / Path:**
+
+  | | WebQSP | CWQ | CWQ→WebQSP | WebQSP→CWQ |
+  |---|---|---|---|---|
+  | SubgraphRAG (release ID; run `{ds}_dde` khi transfer) | 94.4 / 87.0 / 90.1 | 91.4 / 78.0 / 78.0 | 88.2 / 79.4 / 85.2 | 79.6 / 59.8 / 53.9 |
+  | REL-RAG (K80M120 ID, ckpt transfer) | 90.5 / 82.6 / 89.7 | 71.1 / 38.4 / 43.5 | 95.8 / 88.4 / 93.2 | 74.1 / 44.8 / 47.6 |
+  | **Ours (φ)** | **97.5 / 94.2 / 97.4** | **96.6 / 88.2 / 88.5** | 95.0 / **91.4 / 94.9** | **94.8 / 77.3 / 75.6** |
+  | Ours − φ (`abl_pi_full_{ds}`) | 96.8 / 96.2 / 96.9 | 96.8 / 90.1 / 91.0 | 95.3 / 90.7 / 92.8 | 94.1 / 78.2 / 71.8 |
+
+- **Đọc:**
+  - φ tăng Path rõ nhất ở WebQSP→CWQ: +3.8 ở @100, +5.4 ở @50.
+  - φ làm giảm GQ 0.9–2.0 điểm ở 3/4 setting, vì constraint bị đẩy xuống. Trên CWQ ID, φ còn làm giảm Path 2.5.
+- **Lưu ý cho paper:**
+  - QA (P2h) đang dùng checkpoint không có φ (`rbfnb_bge_wl_sparql2_s42`). Ans@100 của nó lệch Ours ≤ 0.7 điểm. QA với φ chưa chạy.
+  - Encoder `rel_prior bge` (`adapter_v1`) chỉ được tune trên WebQSP train với nhãn SP (LoRA r 8, α 16) và dùng chung cho CWQ.
+
+## EXP-57 — Ablation max-product vs sum-product (inference only, 11-18)
+
+- **Mục đích:** lấp TODO "sum instead of max" để định vị novelty thứ hai là *complete-path max-marginals*.
+- **Cách làm:** dùng cùng checkpoint, cùng π/φ, cùng path hoàn chỉnh non-backtracking (mm) và cùng cách gộp anchor; chỉ đổi semiring của hai recursion. Không train lại.
+- **Code:** `retrieve/exp_qrdde/abl_sum_product.py`.
+  - Tổng sum được tính chính xác: lưu S(v) và S_ρ(v) theo tag của bước cuối, bước ngược đọc S − S_ρ.
+  - Selftest brute-force pass trên 30 đồ thị ngẫu nhiên.
+  - `--semiring max` tái lập pred_base cho 49/50 câu; khác biệt là do tie ở clamp của log_to_logit.
+- **Chấm điểm:** `retrieve/paper_ablation_sum.py` → `retrieve/runs_paper_ablation_sum.txt`.
+- **Kết quả @100 (Ans / GQ / Path), Ours = abl_bce_stop_scratch, max → sum:**
+  - WebQSP: 97.5/94.2/97.4 → 94.8/91.5/94.5
+  - CWQ: 96.6/88.2/88.5 → 91.9/79.9/76.4
+  - C→W: 95.0/91.4/94.9 → 88.0/83.5/87.6
+  - W→C: 94.8/77.3/75.6 → 91.0/73.9/69.2
+- **Ans@50 (WebQSP / W→C / tổ hợp mới 597):**
+  - Ours: 94.6/91.4/89.4 → 90.2/84.5/80.9
+  - Ours − stop: 93.0/90.3/87.7 → 85.8/79.5/77.4. Bản max khớp đúng số cũ trong paper.
+- **Kết luận:** max thắng sum ở mọi setting và mọi metric. Không có φ thì khoảng cách còn lớn hơn (CWQ Ans@100 96.8 vs 88.5).
+- **Hạn chế:** factor được train với max, nên thí nghiệm này chỉ đo cách gộp lúc inference, chưa loại trừ một mô hình sum-product train end-to-end.
+- **Paper:**
+  - tab:ablation thêm khối "Path aggregation".
+  - Appendix thêm tab:sum-max.
+  - §4.3 đổi tên thành "Complete-Path Max-Marginals".
+  - Contribution viết lại thành: (1) scorer chỉ dựa trên relation, (2) complete-path max-marginals, (3) đánh giá theo gold query.
+
+## EXP-58 — Dọn repo: chỉ giữ RBF (11-19)
+
+- **Đổi tên:**
+  - `retrieve/exp_qrdde` → `retrieve/rbf`
+  - `data/bge_p11` → `data/bge`
+- **Code thay bằng bản đã làm sạch.** Đã đối chiếu, cho ra cùng kết quả với code cũ:
+  - nhãn v1/v2: trùng hoàn toàn;
+  - infer top-100 (Ours, DDE): trùng;
+  - bảng chính (`paper_main_table.py`): trùng hoàn toàn;
+  - prompt T0/P2/P2h: trùng 400/400 câu;
+  - QA Hit/F1 và LLM judge: khớp số trong paper;
+  - REL-RAG infer: trùng 15/15 khi chạy cùng thiết bị.
+- **File mới:**
+  - `retrieve/sp_labels.py`
+  - `relrag/make_memmap.py`
+  - `retrieve/rbf/ext_data.py` (khôi phục từ 2d555d0)
+  - `retrieve/bge_ft/` + `train_bge_m3_lora.py` + `build_relation_finetune_dataset.py` (lấy từ nhánh phase11)
+  - `reason/{qa.py, qa_metrics.py, llm_judge.py}`
+- **Code đã xoá (vẫn còn trong git history):**
+  - RT (`--feat dde+rt`), prior bge2 / bge_cwq, `bge_sparql_data.py`
+  - các mode infer ADR / AER, nhãn v3
+  - trainer gốc của SubgraphRAG (`train.py`, `inference.py`, RetrieverDataset), `bge_emb.py`
+  - `reason`: `main.py`, `llm_utils.py`, `prompt_lab.py`, `qa_lab.py`, `qa_anatomy.py`, `metrics/`, `preprocess/prepare_*`
+  - `rapl_faithful/`
+  - `relrag`: `reason_paths.py`, `analyze_author_files.py`, `score_author_full.py` và các mode infer `reanchor` / `hybrid` / `shift_anchor` / `leak`
+  - `docs`: `09`–`14`, `15`, `archive/`, `DEVELOP_PHASE`, `S3_ARCHIVE`, `02`, `05`; `BENCHMARK.md`
+- **Dữ liệu đã xoá:**
+  - run WL / RT (`retrieve/*_wl_effective_num_*`; `runs/webqsp_wl_{gte,bge2}_sparql2_s42`)
+  - 46 file dự đoán ADR / AER
+  - `reason/results/{prompt_lab, KGQA}`, `reason/custom_retrieval`
+  - `rapl_faithful/runs`
+  - `relrag/runs/{a1_cwq, a2_cwq_full, gate, bench, oracle_constraint}`
+  - `archive_logs`, `RAPL/`
+- **Đĩa:** 95% → 93%.
+- **Paper:**
+  - Bỏ 3 dòng "Triple MLP + similarity" khỏi tab:controlled và bảng appendix relsim-downstream (nguồn của cả hai là code RT đã xoá).
+  - Viết lại phần phân tích: so với SubgraphRAG có cùng nhãn GQ, transfer +14.5 (72.8 → 87.3); tổ hợp mới +27.1; relation chưa thấy +28.3.

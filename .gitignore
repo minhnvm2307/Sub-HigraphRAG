@@ -29,4 +29,6 @@ reason_inputs/
 gpt_labeled
 cwq*
 webqsp*
-archive_logs/
+archive_logs/# keep code configs / requirements despite the *.json / *.txt rules above
+!retrieve/requirements/*.txt
+!retrieve/configs/**/*.json

@@ -1,4 +1,4 @@
-"""Inference for REL-RAG (paper App. B "Inference") + retrieval metrics + export for reason/main.py.
+"""Inference of the REL-RAG retriever (Yao et al., 2026; App. B "Inference") + retrieval metrics + export in the format of retrieve/eval.py.
 
 Path-based: sample an initial question triple from softmax(<z_q, z_topic>) over V_cand, expand by
 sampling the next triple among line-graph out-neighbours (+ STOP) with the Eq. 8 scorer until STOP or
@@ -116,35 +116,6 @@ def decode_best_first(out, s, budget=50, max_depth=4, max_pops=20000):
 
 
 @torch.no_grad()
-def decode_reanchor(out, s, budget=50, B=3, max_depth=4):
-    """Anchor-equivariant re-anchoring (docs/09) applied to REL-RAG P, no retraining. Pass 1: best-first from the
-    topic triples. Bridges: entities of pass 1's top-B triples other than the topic entities. Pass 2: best-first with
-    start candidates = triples whose head is a topic or a bridge. Fusion: max of z-normalised triple scores."""
-    t1, p1 = decode_best_first(out, s, budget=budget, max_depth=max_depth)
-    topics = {int(s.h[k]) for k in s.topic_cand.tolist()}
-    bridges = []
-    for k, _ in t1[:B]:
-        for e in (int(s.h[k]), int(s.t[k])):
-            if e not in topics and e not in bridges:
-                bridges.append(e)
-    if not bridges:
-        return t1, p1
-    orig = s.topic_cand
-    s.topic_cand = torch.from_numpy(np.nonzero(np.isin(s.h, sorted(topics | set(bridges))))[0].astype(np.int64))
-    try:
-        t2, p2 = decode_best_first(out, s, budget=budget, max_depth=max_depth)
-    finally:
-        s.topic_cand = orig
-
-    def z(lst):
-        v = np.array([sc for _, sc in lst], dtype=np.float64)
-        return {k: (sc - v.mean()) / (v.std() + 1e-9) for k, sc in lst} if len(v) else {}
-    fused = z(t1)
-    for k, sc in z(t2).items():
-        fused[k] = max(fused.get(k, -1e9), sc)
-    return sorted(fused.items(), key=lambda kv: -kv[1])[:budget], p1 + p2
-
-
 @torch.no_grad()
 def decode_authors(out, s, K=800, N=3, M=1200, max_depth=6, min_prob=1e-4, seed=0, leak=None):
     """No triple budget: RAPL Trainerv3.decoding(way='normal') with the K=800, N=3, M=1200 of model_inference.py.
@@ -154,8 +125,7 @@ def decode_authors(out, s, K=800, N=3, M=1200, max_depth=6, min_prob=1e-4, seed=
     top-M paths with probability >= 1e-4 are kept. Their triples, in path-probability order, are the retrieval, so
     its size is set by STOP and the 1e-4 cut, not by a budget.
     Deviation: the authors also add the ground-truth topic triples (topic_labels) to the start set at test time;
-    that uses test labels, so only the sampled topic triples are used here, unless `leak` (line-graph node ids, see
-    --leak_topic) is given to measure that effect (EXP-31, P1)."""
+    that uses test labels, so only the sampled topic triples are used here (`leak`: line-graph node ids to add)."""
     rng = np.random.default_rng(seed)
     z = out['z'].float().cpu().numpy()
     zq = out['zq'].float().cpu().numpy()
@@ -208,18 +178,6 @@ def rank_triples(out, budget):
 
 
 @torch.no_grad()
-def hybrid(out, s, budget, path_frac=0.5, **kw):
-    """Improvement: path-decoded triples first (precision), then fill with triple ranking (diversity)."""
-    scored, paths = decode_paths(out, s, budget=max(1, int(budget * path_frac)), **kw)
-    seen = {k for k, _ in scored}
-    for k, sc in rank_triples(out, budget + len(seen)):
-        if len(scored) >= budget:
-            break
-        if k not in seen:
-            seen.add(k); scored.append((k, sc - 1e6))   # ranked after all path triples
-    return scored, paths
-
-
 def retrieval_metrics(nodes, s):
     rec = s.rec
     A = set(rec['a_entity_id_list'])
@@ -243,7 +201,8 @@ def main():
     ap.add_argument('--ckpt', required=True)
     ap.add_argument('--split', default='test')
     ap.add_argument('--dataset', default='webqsp', help='test dataset (models are trained on WebQSP)')
-    ap.add_argument('--mode', choices=['path', 'path_bf', 'path_bf_reanchor', 'path_free', 'triple', 'hybrid'], required=True)
+    ap.add_argument('--mode', choices=['path', 'path_bf', 'path_free', 'triple'], required=True,
+                    help='path_bf: best-first path decoding with a triple budget (the numbers of the paper); path_free: the authors\' decoding')
     ap.add_argument('--budgets', default='50')
     ap.add_argument('--residual', action='store_true')
     ap.add_argument('--no_self_loops', action='store_true')
@@ -251,13 +210,7 @@ def main():
     ap.add_argument('--n_expand', type=int, default=3)
     ap.add_argument('--max_depth', type=int, default=4)
     ap.add_argument('--limit', type=int, default=None)
-    ap.add_argument('--path_frac', type=float, default=0.5)
     ap.add_argument('--tag', default='')
-    ap.add_argument('--shift_anchor', action='store_true', help='E1: start from a neighbour of the topic instead of the topic')
-    ap.add_argument('--reanchor_B', type=int, default=3, help='path_bf_reanchor: bridges from the top-B pass-1 triples')
-    ap.add_argument('--leak_topic', choices=['none', 'sp', 'sp_minlen'], default='none',
-                    help='path_free only (EXP-31, P1): add the first triple of the test shortest paths q->answer to the '
-                         'start set, as the authors\' decoding(way="normal") adds topic_labels; sp_minlen = shortest only')
     args = ap.parse_args()
     dev = torch.device(os.environ.get('DEV', 'cuda:0'))   # DEV=cpu when the local GPU is taken
 
@@ -287,37 +240,14 @@ def main():
             model_cpu = model.to('cpu'); out = model_cpu(s, torch.device('cpu')); model.to(dev)
         rec = s.rec
         names, rels = rec['entity_names'], rec['relation_list']
-        if args.shift_anchor:
-            # E1 intervention (docs/09): the start candidates become the triples headed by one neighbour e' of a topic
-            # entity (seeded choice among text entities that are neither topics nor answers); question unchanged
-            topics = set(rec['q_entity_id_list']); A = set(rec['a_entity_id_list'])
-            nb = sorted({int(v) for h, t in zip(s.h, s.t) for u, v in ((h, t), (t, h))
-                         if int(u) in topics and int(v) < rec['num_text_entities'] and int(v) not in topics and int(v) not in A})
-            if not nb:
-                continue
-            e1 = nb[np.random.default_rng(i).integers(len(nb))]
-            s.topic_cand = torch.from_numpy(np.nonzero(s.h == e1)[0].astype(np.int64))
-            if len(s.topic_cand) == 0:
-                continue
         for b in budgets:
             if args.mode == 'path':
                 scored, paths = decode_paths(out, s, budget=b, n_start=args.n_start,
                                              n_expand=args.n_expand, max_depth=args.max_depth, seed=i)
             elif args.mode == 'path_free':
-                leak = None
-                if args.leak_topic != 'none' and rec['sp_paths']:
-                    sp = rec['sp_paths']
-                    if args.leak_topic == 'sp_minlen':
-                        sp = [p for p in sp if len(p) == min(map(len, sp))]
-                    leak = sorted({p[0] for p in sp})
-                scored, paths = decode_authors(out, s, seed=i, leak=leak)
-            elif args.mode == 'path_bf_reanchor':
-                scored, paths = decode_reanchor(out, s, budget=b, B=args.reanchor_B, max_depth=args.max_depth)
+                scored, paths = decode_authors(out, s, seed=i)
             elif args.mode == 'path_bf':
                 scored, paths = decode_best_first(out, s, budget=b, max_depth=args.max_depth)
-            elif args.mode == 'hybrid':
-                scored, paths = hybrid(out, s, budget=b, path_frac=args.path_frac, n_start=args.n_start,
-                                       n_expand=args.n_expand, max_depth=args.max_depth, seed=i)
             else:
                 scored, paths = rank_triples(out, b), None
             nodes = [k for k, _ in scored]

@@ -2,7 +2,7 @@
 
 For every sample we keep only integer arrays, so nothing large is written to disk:
   * line-graph nodes = edges of the entity DiGraph (one triple per (h, t) pair, as the
-    original RAPL code does with nx.DiGraph), stored as h / r / t id arrays;
+    authors' code (RAPL) does with nx.DiGraph), stored as h / r / t id arrays;
   * forward shortest paths from each question entity to each answer entity, as sequences
     of line-graph node indices (paper Sec. 4.1 / App. B "Acquiring training labels");
   * the unique relation paths of those shortest paths, used as candidates for LLM filtering.
@@ -13,8 +13,9 @@ from collections import defaultdict, deque
 import numpy as np
 from tqdm import tqdm
 
-SUBGRAPHRAG_DIR = '/home/minhnv/Lab/SubgraphRAG/retrieve/data_files/webqsp'
-OUT_DIR = '/home/minhnv/Lab/SubgraphRAG/relrag/data'
+ROOT = os.environ.get('SGRAG_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')))
+SUBGRAPHRAG_DIR = f'{ROOT}/retrieve/data_files/webqsp'
+OUT_DIR = f'{ROOT}/relrag/data'
 
 MAX_PATHS_PER_PAIR = 50     # guard against combinatorial explosion through CVT hubs
 MAX_PATHS_PER_SAMPLE = 256

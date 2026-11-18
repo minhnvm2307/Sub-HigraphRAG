@@ -1,10 +1,12 @@
-"""Relation relevance from the Phase 11 recipe (BGE-M3 + LoRA, dense mode, trained on WebQSP train only; the original
-checkpoint was lost, so it is retrained with retrieve/configs/phase11/v1_dense_entity_disjoint.json on vast).
-Encodes every question (max 96 tokens) and every unique relation text ('split' format of phase11/relation_text.py:
+"""Question--relation similarity of the fine-tuned BGE-M3 relation encoder (LoRA r=8 on q/k/v, dense mode, trained on
+WebQSP train only with retrieve/train_bge_m3_lora.py --config retrieve/configs/bge_ft/v1_dense_entity_disjoint.json).
+Encodes every question (max 96 tokens) and every unique relation text ('split' format of bge_ft/relation_text.py:
 '.' and '_' -> spaces; max 48 tokens) with CLS pooling + L2 normalisation (as FlagEmbedding's M3 dense training), and
 writes the cosine of each question with each of its candidate relations.
 Input: relq/<name>.jsonl rows {id, question, relations}. Output: relq_scores/<name>.pkl = {id: float32 [n_rel]}.
-  python relscore_bge.py --adapter <run>/final --inputs relq --out relq_scores [--base] (base = no adapter)
+  python relscore_bge.py --make_inputs data/bge/relq                       # one <dataset>_<split>.jsonl per record file
+  python relscore_bge.py --adapter <run>/final --inputs data/bge/relq --out data/bge/scores_ft [--base] (base = no adapter)
+train_retriever.py --rel_prior bge reads data/bge/scores_ft/<dataset>_<split>.pkl.
 """
 import argparse, json, os, pickle
 import numpy as np
@@ -34,14 +36,32 @@ def encode(model, tok, texts, max_len, bs=128, dev='cuda'):
     return torch.stack(embs)
 
 
+def make_inputs(out_dir, data_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')):
+    """relq/<dataset>_<split>.jsonl from the records of prepare_full.py (relations in the order of rec['relation_list'])"""
+    os.makedirs(out_dir, exist_ok=True)
+    for dataset in ('webqsp', 'cwq'):
+        for split in ('train', 'val', 'test', 'test_extra'):
+            path = f'{data_dir}/{dataset}/{split}.pkl'
+            if not os.path.exists(path):
+                continue
+            with open(f'{out_dir}/{dataset}_{split}.jsonl', 'w') as f:
+                for rec in pickle.load(open(path, 'rb')):
+                    f.write(json.dumps({'id': str(rec['id']), 'question': rec['question'], 'relations': list(rec['relation_list'])}) + '\n')
+            print(f'{dataset}_{split}.jsonl written', flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--make_inputs', default=None, help='write the relq/*.jsonl inputs to this directory and exit')
     ap.add_argument('--adapter', default=None); ap.add_argument('--base', action='store_true')
-    ap.add_argument('--inputs', required=True); ap.add_argument('--out', required=True)
+    ap.add_argument('--inputs'); ap.add_argument('--out')
     ap.add_argument('--model', default='BAAI/bge-m3')
-    ap.add_argument('--device', default='cuda', help="'cpu' runs fp32 (no autocast); used locally for a few extra questions")
+    ap.add_argument('--device', default='cuda', help="'cpu' runs fp32 (no autocast)")
     args = ap.parse_args()
-    
+    if args.make_inputs:
+        return make_inputs(args.make_inputs)
+    assert args.inputs and args.out, '--inputs and --out are required'
+
     tok = AutoTokenizer.from_pretrained(args.model)
     dt = torch.float16 if args.device == 'cuda' else torch.float32
     model = AutoModel.from_pretrained(args.model, torch_dtype=dt).to(args.device).eval()

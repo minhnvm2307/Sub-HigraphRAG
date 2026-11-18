@@ -4,24 +4,19 @@ the triples of each question, Adam lr 1e-3, model selection on val triple_recall
 Retrievers (--feat):
   dde          SubgraphRAG: MLP over [z_q ; z_h + DDE(h) ; z_r ; z_t + DDE(t)], DDE = topic one-hot + 2 forward + 2
                reverse rounds of directional distance encoding
-  dde+rt       RT: + a DDE whose edges are weighted by a relation-topic score s(r) = 0.5 lexical(q, r) + 0.5 sem(q, r)
-               (floor 0.1) and a one-hot "r is in the question's top-5 relations" feature on every triple.
-               sem = <z_r, z_q> with GTE (--rt_src gte) or the fine-tuned BGE cosine (--rt_src bge, needs --rel_prior)
-               WL = RT trained with --pos_weight effective_num (per-question positive weight E_neg / E_pos,
-               E_n = (1 - 0.999^n) / (1 - 0.999))
-  rbfonly      RBF-Ret (rbf.py): step-factorised max-product paths from the topic entities; no SubgraphRAG MLP.
+  rbfonly      RBF (rbf.py): step-factorised max-product paths from the topic entities; no SubgraphRAG MLP.
                Trained with non-backtracking walks; switch on the complete-path max-marginal at test time (infer.py).
                --stop adds the stop factor phi(stop | q, r), trained jointly with pi (BCE on the last steps of the gold
-               walks). Best configuration (docs/04 EXP-46): rbfonly --labels v2 --pos_weight effective_num
+               walks). Paper configuration ("Ours"): rbfonly --labels v2 --pos_weight effective_num
                --rel_prior bge --stop.
+--pos_weight effective_num: per-question positive weight E_neg / E_pos, E_n = (1 - 0.999^n) / (1 - 0.999)
+(Cui et al., 2019).
 Labels (--labels): sp = SubgraphRAG shortest paths (default); v1 / v2 gold-query labels (labels.py), questions
 without a gold-query label keep sp. Applied to train AND val, so model selection follows the same target.
-BGE relation prior (--rel_prior bge | bge2): relscore_bge.py scores of the BGE-M3 LoRA relation encoder tuned on
-WebQSP train (bge: shortest-path positives; bge2: SPARQL v2 positives) or on a 5k subset of CWQ train (bge_cwq: SPARQL v2
-positives, bge_sparql_data.py --max-questions 5000), read by RBF (an input of pi) and by RT with
---rt_src bge.
+BGE relation prior (--rel_prior bge): relscore_bge.py scores of the BGE-M3 LoRA relation encoder tuned on WebQSP train
+(shortest-path positives), an input of pi.
 
-  python train_retriever.py --dataset webqsp --feat dde+rt --pos_weight effective_num --labels v2 --out runs/webqsp_wl_v2
+  python train_retriever.py --dataset webqsp --feat dde --out runs/webqsp_dde
   python train_retriever.py --dataset webqsp --feat rbfonly --labels v2 --pos_weight effective_num --rel_prior bge --stop --out runs/webqsp_rbf_phi
 Writes <out>/best.pt and <out>/result.json ({'args', 'log': one entry per epoch, 'best_epoch'}). Test retrieval and
 evaluation are separate: infer.py, then retrieve/eval.py. --resume <out>/best.pt --start_epoch N continues a run.
@@ -35,21 +30,21 @@ import torch.nn.functional as F
 import wandb
 from tqdm import tqdm
 
-ROOT = os.environ.get('SGRAG_RETRIEVE', '/home/minhnv/Lab/SubgraphRAG/retrieve')   # override on other machines
-RELRAG = '/home/minhnv/Lab/SubgraphRAG/relrag'                                        # holds the WebQSP / CWQ memmaps
-DATA = f'{ROOT}/exp_qrdde/data'
-EXTERNAL = {name: f'/home/minhnv/Lab/SubgraphRAG/data_ext/{name}'                  # test-only sets (old ext_data.py layout)
-            for name in ('grailqa_paper', 'gtsqa', 'metaqa3')}
+REPO = os.environ.get('SGRAG_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')))
+ROOT = f'{REPO}/retrieve'
+RELRAG = f'{REPO}/relrag'                                      # holds the WebQSP / CWQ embedding memmaps (relrag/prepare_data.py)
+DATA = f'{ROOT}/rbf/data'
+EXTERNAL = {name: f'{REPO}/data_ext/{name}' for name in ('grailqa_paper', 'gtsqa', 'metaqa3')}   # zero-shot test sets
 sys.path.insert(0, ROOT)
 from src.model.retriever import DDE
 from src.dataset.retriever import ShardedEmbDict, compute_lexical_score, clean_text
 from src.setup import set_seed
 from rbf import RBF, log_to_logit
 
-FEATURES = ['dde', 'dde+rt', 'rbfonly']
+FEATURES = ['dde', 'rbfonly']
 LABEL_FILES = {'v1': 'sparql', 'v2': 'sparqlv2'}                   # data/<ds>/<file>_<split>.pkl
-BGE_SCORE_DIRS = {'bge': 'scores_ft', 'bge2': 'scores_ft_sparql2', 'bge_cwq': 'scores_cwq5k'}   # data/bge_p11/<dir>/<ds>_<split>.pkl
-EMB, DDE_ROUNDS, RT_TOP_RELATIONS, RT_FLOOR = 1024, 2, 5, 0.1
+BGE_SCORE_DIRS = {'bge': 'scores_ft'}   # data/bge/<dir>/<ds>_<split>.pkl (relscore_bge.py)
+EMB, DDE_ROUNDS = 1024, 2
 VAL_K = [20, 50, 100, 200]
 
 
@@ -152,7 +147,7 @@ def attach_bge_prior(records, dataset, split, kind):
     zeros for a question without a cached score"""
     if kind == 'none':
         return
-    raw = pickle.load(open(f'{DATA}/bge_p11/{BGE_SCORE_DIRS[kind]}/{dataset}_{split}.pkl', 'rb'))
+    raw = pickle.load(open(f'{DATA}/bge/{BGE_SCORE_DIRS[kind]}/{dataset}_{split}.pkl', 'rb'))
     n_missing = 0
     for rec in records:
         scores = raw.get(str(rec['id']))
@@ -214,22 +209,16 @@ def epoch_order(records, emb):
 # ============================================================ model
 class Scorer(nn.Module):
     """one logit per triple; module names are those of the checkpoints in runs/ (do not rename)"""
-    def __init__(self, feat, rel_prior='none', rt_src='gte', stop=False):
+    def __init__(self, feat, rel_prior='none', stop=False):
         super().__init__()
-        self.feat, self.rt_src = feat, rt_src
-        parts = feat.split('+')
-        if 'rbfonly' in parts:
+        self.feat = feat
+        if feat == 'rbfonly':
             self.rbf = RBF(EMB, extra_prior=2 if rel_prior != 'none' else 0, stop=stop)
             return
         self.non_text = nn.Embedding(1, EMB)                    # shared vector of entities without text (CVT nodes)
         entity_dim = EMB + 2                                     # text vector + topic one-hot
-        if 'dde' in parts:
-            self.dde = DDE(num_rounds=DDE_ROUNDS, num_reverse_rounds=DDE_ROUNDS); entity_dim += 4 * DDE_ROUNDS
-        triple_extra = 0
-        if 'rt' in parts:
-            self.rt_dde = DDE(num_rounds=DDE_ROUNDS, num_reverse_rounds=DDE_ROUNDS); entity_dim += 4 * DDE_ROUNDS
-            triple_extra += 2
-        self.pred = nn.Sequential(nn.Linear(2 * EMB + 2 * entity_dim + triple_extra, EMB), nn.ReLU(), nn.Linear(EMB, 1))
+        self.dde = DDE(num_rounds=DDE_ROUNDS, num_reverse_rounds=DDE_ROUNDS); entity_dim += 4 * DDE_ROUNDS
+        self.pred = nn.Sequential(nn.Linear(2 * EMB + 2 * entity_dim, EMB), nn.ReLU(), nn.Linear(EMB, 1))
 
     def forward(self, x):
         if hasattr(self, 'rbf'):
@@ -237,25 +226,15 @@ class Scorer(nn.Module):
         edges = torch.stack([x['h'], x['t']])
         non_text = self.non_text.weight.expand(x['n_ent'] - len(x['ent']), -1)
         entity = [torch.cat([x['ent'], non_text]), x['topic']]
-        if hasattr(self, 'dde'):
-            entity += self.dde(x['topic'], edges, edges.flip(0))
-        triple_extra = []
-        if hasattr(self, 'rt_dde'):
-            semantic = x['rel_prior'][:, 0] if self.rt_src == 'bge' else (x['rel'] @ x['q'].T).squeeze(-1)
-            relation_score = 0.5 * x['lex'] + 0.5 * semantic
-            in_top = torch.zeros_like(relation_score)
-            in_top[torch.topk(relation_score, min(RT_TOP_RELATIONS, len(relation_score))).indices] = 1
-            entity += self.rt_dde(x['topic'], edges, edges.flip(0), edge_weight=torch.clamp(relation_score[x['r']], min=RT_FLOOR))
-            triple_extra.append(F.one_hot(in_top[x['r']].long(), 2).float())
+        entity += self.dde(x['topic'], edges, edges.flip(0))
         entity = torch.cat(entity, 1)
-        features = torch.cat([x['q'].expand(len(x['r']), -1), entity[x['h']], x['rel'][x['r']], entity[x['t']]] + triple_extra, 1)
+        features = torch.cat([x['q'].expand(len(x['r']), -1), entity[x['h']], x['rel'][x['r']], entity[x['t']]], 1)
         return self.pred(features).view(-1)
 
 
 def build_scorer(args):
     """Scorer from the 'args' of a result.json (or this script's arguments)"""
-    return Scorer(args['feat'], rel_prior=args.get('rel_prior', 'none'), rt_src=args.get('rt_src', 'gte'),
-                  stop=bool(args.get('stop', False)))
+    return Scorer(args['feat'], rel_prior=args.get('rel_prior', 'none'), stop=bool(args.get('stop', False)))
 
 
 # ============================================================ validation + training
@@ -308,8 +287,7 @@ def main():
     ap.add_argument('--feat', required=True, choices=FEATURES)
     ap.add_argument('--labels', default='sp', choices=['sp', 'v1', 'v2'], help='training labels (labels.py)')
     ap.add_argument('--pos_weight', default='none', choices=['none', 'effective_num'], help="'effective_num' = WL's loss")
-    ap.add_argument('--rel_prior', default='none', choices=['none', 'bge', 'bge2', 'bge_cwq'], help='BGE relation prior (RBF input / RT score)')
-    ap.add_argument('--rt_src', default='gte', choices=['gte', 'bge'], help="semantic half of RT's relation score")
+    ap.add_argument('--rel_prior', default='none', choices=['none', 'bge'], help='fine-tuned BGE question-relation similarity (input of pi)')
     ap.add_argument('--stop', action='store_true', help='rbfonly: add the stop factor phi(stop | q, r) (rbf.py), trained jointly with pi')
     ap.add_argument('--train_eval', type=int, default=300, help='also log the val metrics on this many fixed train questions (train vs val curves); 0 = off')
     ap.add_argument('--out', required=True)
@@ -320,7 +298,6 @@ def main():
     ap.add_argument('--resume', default=None, help='continue from these weights (Adam restarts from zero moments)')
     ap.add_argument('--start_epoch', type=int, default=0, help='number of the first resumed epoch')
     args = ap.parse_args()
-    assert args.rt_src == 'gte' or args.rel_prior != 'none', '--rt_src bge reads the BGE scores of --rel_prior'
     set_seed(args.seed, deterministic=True)                     # as retrieve/train.py; before any CUDA call
     device = torch.device(args.device); os.makedirs(args.out, exist_ok=True)
     relation_only = args.feat == 'rbfonly'
@@ -333,8 +310,8 @@ def main():
     model = build_scorer(vars(args)).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     train_probe = random.Random(0).sample(train, min(args.train_eval, len(train))) if args.train_eval else []
-    # wandb as retrieve/train.py (project REL-RAG); WANDB_MODE=disabled turns it off
-    wandb.init(project='REL-RAG', name=f'{os.path.basename(os.path.normpath(args.out))}_{time.strftime("%b%d-%H:%M:%S", time.gmtime())}',
+    # wandb as retrieve/train.py; WANDB_MODE=disabled turns it off
+    wandb.init(project=os.environ.get('WANDB_PROJECT', 'rbf-retriever'), name=f'{os.path.basename(os.path.normpath(args.out))}_{time.strftime("%b%d-%H:%M:%S", time.gmtime())}',
                config=vars(args))
     best, epochs_without_gain, log = -1, 0, []
     if args.resume:                                             # the resumed weights are the current best

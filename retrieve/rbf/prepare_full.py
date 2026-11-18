@@ -1,23 +1,20 @@
-"""Full (non-sampled) WebQSP / CWQ records for the M2 full-data QR-DDE experiments
-(docs/01_RESEARCH_PLAN.md). Same compact record schema and eligibility filter as
-prepare_subsets.py, minus the rng.sample -- every eligible question is kept. Unlike
-prepare_subsets.py, embeddings are never copied into a new memmap here:
-  - WebQSP (all splits) and CWQ test reuse the existing memmaps directly
-    (/relrag/data/emb_memmap/<split>, /relrag/data/cwq/emb_memmap/test) via qrdde.py's
-    resolve(..., full=True) -- verified id-for-id identical to the SubsetEmb layout.
-  - CWQ train/val are read straight from the GTE shard files at train time (ShardEmbAdapter);
-    materializing a memmap for them would need ~43G and only ~15-27G disk is free.
-CWQ train.pkl is 1.7G and needs ~14GB RAM to unpickle -- run `--dataset cwq --split train` alone
-inside its own memory-capped systemd-run invocation (see run_full.sh), never concurrently with
-another heavy job.
+"""Compact WebQSP / CWQ question records for RBF and the triple-MLP baselines, from SubgraphRAG's processed data.
+
+Every eligible question is kept (subgraph non-empty, a topic and an answer entity, and for train / val at least one
+shortest-path positive). Text embeddings are not copied: WebQSP (all splits) and CWQ test are read from the GTE memmaps
+of relrag/prepare_data.py, CWQ train / val from SubgraphRAG's GTE shard files at training time.
+Writes retrieve/rbf/data/<dataset>/<split>.pkl. CWQ train needs ~14 GB RAM; build it alone:
+  python prepare_full.py --dataset webqsp
+  python prepare_full.py --dataset cwq --split train
 """
 import argparse, json, os, pickle, sys
 import numpy as np
 import torch
 
-ROOT = '/home/minhnv/Lab/SubgraphRAG/retrieve'
-RELRAG = '/home/minhnv/Lab/SubgraphRAG/relrag'   # REL-RAG reproduction (moved out of RAPL/ on 10-07)
-OUT = f'{ROOT}/exp_qrdde/data'
+REPO = os.environ.get('SGRAG_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')))
+ROOT = f'{REPO}/retrieve'
+RELRAG = f'{REPO}/relrag'                       # GTE memmaps of WebQSP and CWQ test (relrag/prepare_data.py)
+OUT = f'{ROOT}/rbf/data'
 sys.path.insert(0, ROOT)
 
 
@@ -59,7 +56,7 @@ def build_cwq(split, shard_index=None):
     Instead: stream one pickle.dump() per record straight from the `raw` iteration (a fresh Pickler
     per call, so no cross-record memo growth) to a temp file -- peak stays pinned near raw's own
     ~13GB. A second, cheap pass then re-reads that (much smaller, ~1-2GB) stream, sorts it for
-    shard locality, and re-dumps it as the single list object qrdde.py's load() expects."""
+    shard locality, and re-dumps it"""
     out_dir = f'{OUT}/cwq'; os.makedirs(out_dir, exist_ok=True)
     outp = f'{out_dir}/{split}.pkl'
     if os.path.exists(outp):

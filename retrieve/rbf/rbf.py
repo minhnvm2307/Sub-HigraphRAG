@@ -1,4 +1,4 @@
-"""RBF-Ret: relevance-gated, step-factorised Bellman-Ford over the entity graph (docs/11, docs/13).
+"""RBF: relation-factorised Bellman-Ford over the entity graph of a question's subgraph (paper Section 4).
 
 The only learned part is a ONE-HOP relation factor shared by every step, so the score of a k-hop path is the product
 of k one-hop scores and generalises to compositions never seen in training:
@@ -23,7 +23,7 @@ Scoring, per anchor (topic entity) a, in log space:
      that END on the question's answer relation (prefixes stopping at a bridge entity and chains ending on type
      relations such as common.topic.notable_types otherwise tie with or beat the full chain).
 The final score is used as a logit (log_to_logit) and trained with BCE on the triple labels (+ BCE of phi on the last
-steps of the gold walks). Best configuration (docs/04 EXP-46): pi and phi trained jointly from scratch.
+steps of the gold walks). Paper configuration: pi and phi trained jointly from scratch.
 """
 import torch
 import torch.nn as nn

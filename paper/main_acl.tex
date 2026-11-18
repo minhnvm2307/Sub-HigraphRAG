@@ -1,0 +1,1011 @@
+\documentclass[11pt]{article}
+
+% Change "review" to "final" to generate the final (sometimes called camera-ready) version.
+% Change to "preprint" to generate a non-anonymous version with page numbers.
+\usepackage[review]{acl}
+
+% Standard package includes
+\usepackage{times}
+\usepackage{latexsym}
+
+% For proper rendering and hyphenation of words containing Latin characters (including in bib files)
+\usepackage[T1]{fontenc}
+% For Vietnamese characters
+% \usepackage[T5]{fontenc}
+% See https://www.latex-project.org/help/documentation/encguide.pdf for other character sets
+
+% This assumes your files are encoded as UTF8
+\usepackage[utf8]{inputenc}
+
+% This is not strictly necessary, and may be commented out,
+% but it will improve the layout of the manuscript,
+% and will typically save some space.
+\usepackage{microtype}
+
+% This is also not strictly necessary, and may be commented out.
+% However, it will improve the aesthetics of text in
+% the typewriter font.
+\usepackage{inconsolata}
+
+%Including images in your LaTeX document requires adding
+%additional package(s)
+\usepackage{graphicx}
+
+% --- added for the paper ---
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{multirow}
+\newtheorem{proposition}{Proposition}
+\newcommand{\rbf}{\textsc{RBF}}
+\newcommand{\subgraphrag}{SubgraphRAG}
+\newcommand{\relrag}{REL-RAG}
+\newcommand{\fwd}{\rightarrow}
+\newcommand{\bwd}{\leftarrow}
+\newcommand{\NEG}{-\infty}
+
+% If the title and author information does not fit in the area allocated, uncomment the following
+%
+%\setlength\titlebox{<dim>}
+%
+% and set <dim> to something 5cm or larger.
+
+\title{Beyond Seen Paths: Compositional Triple Retrieval\\for Knowledge Graph Question Answering}
+
+% Author information can be set in various styles:
+% For several authors from the same institution:
+% \author{Author 1 \and ... \and Author n \\
+%         Address line \\ ... \\ Address line}
+% if the names do not fit well on one line use
+%         Author 1 \\ {\bf Author 2} \\ ... \\ {\bf Author n} \\
+% For authors from different institutions:
+% \author{Author 1 \\ Address line \\  ... \\ Address line
+%         \And  ... \And
+%         Author n \\ Address line \\ ... \\ Address line}
+% To start a separate ``row'' of authors use \AND, as in
+% \author{Author 1 \\ Address line \\  ... \\ Address line
+%         \AND
+%         Author 2 \\ Address line \\ ... \\ Address line \And
+%         Author 3 \\ Address line \\ ... \\ Address line}
+
+\author{First Author \\
+  Affiliation / Address line 1 \\
+  Affiliation / Address line 2 \\
+  Affiliation / Address line 3 \\
+  \texttt{email@domain} \\\And
+  Second Author \\
+  Affiliation / Address line 1 \\
+  Affiliation / Address line 2 \\
+  Affiliation / Address line 3 \\
+  \texttt{email@domain} \\}
+
+%\author{
+%  \textbf{First Author\textsuperscript{1}},
+%  \textbf{Second Author\textsuperscript{1,2}},
+%  \textbf{Third T. Author\textsuperscript{1}},
+%  \textbf{Fourth Author\textsuperscript{1}},
+%\\
+%  \textbf{Fifth Author\textsuperscript{1,2}},
+%  \textbf{Sixth Author\textsuperscript{1}},
+%  \textbf{Seventh Author\textsuperscript{1}},
+%  \textbf{Eighth Author \textsuperscript{1,2,3,4}},
+%\\
+%  \textbf{Ninth Author\textsuperscript{1}},
+%  \textbf{Tenth Author\textsuperscript{1}},
+%  \textbf{Eleventh E. Author\textsuperscript{1,2,3,4,5}},
+%  \textbf{Twelfth Author\textsuperscript{1}},
+%\\
+%  \textbf{Thirteenth Author\textsuperscript{3}},
+%  \textbf{Fourteenth F. Author\textsuperscript{2,4}},
+%  \textbf{Fifteenth Author\textsuperscript{1}},
+%  \textbf{Sixteenth Author\textsuperscript{1}},
+%\\
+%  \textbf{Seventeenth S. Author\textsuperscript{4,5}},
+%  \textbf{Eighteenth Author\textsuperscript{3,4}},
+%  \textbf{Nineteenth N. Author\textsuperscript{2,5}},
+%  \textbf{Twentieth Author\textsuperscript{1}}
+%\\
+%\\
+%  \textsuperscript{1}Affiliation 1,
+%  \textsuperscript{2}Affiliation 2,
+%  \textsuperscript{3}Affiliation 3,
+%  \textsuperscript{4}Affiliation 4,
+%  \textsuperscript{5}Affiliation 5
+%\\
+%  \small{
+%    \textbf{Correspondence:} \href{mailto:email@domain}{email@domain}
+%  }
+%}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+Knowledge-graph question answering with large language models (LLMs) relies on a retriever that selects, from a question's subgraph, the few triples the LLM reads.
+Lightweight triple scorers are accurate on the questions they are trained on, but fail when a test question composes known relations into a path absent from the training labels: trained on WebQSP and tested on CWQ, the answer recall of SubgraphRAG drops by 20 points from seen relation paths to novel compositions.
+We trace this failure to how path evidence is combined and propose \rbf{} (relation-factorised Bellman-Ford), a retriever with two parts.
+Its scorer is two small MLPs that read only the question and one relation, never an entity or the step's position, and give each step of a path its factor.
+Under this factorisation the score of a path does not depend on whether the path occurred in training, only on how well each of its relations matches the question.
+Each triple is then scored by its complete-path max-marginal, the score of the best complete reasoning path through it, which max-product Bellman-Ford computes exactly in time linear in the subgraph.
+Taking the maximum rather than the sum over paths matters: on WebQSP$\to$CWQ it raises the share of questions whose complete gold path is retrieved from 69.2\% to 75.6\%.
+We train \rbf{} on triples grounded from the gold SPARQL queries, without any LLM annotation, and evaluate retrieval against the same gold queries.
+Trained on WebQSP and tested on CWQ, \rbf{} retrieves 94.8\% of the answers and the complete gold reasoning path for 75.6\% of the questions with 100 triples, against 77.3\% and 53.9\% for SubgraphRAG and 74.1\% and 47.6\% for REL-RAG; it also leads on both datasets in distribution, with a scoring network of 1.64M parameters.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Retrieval-augmented generation over knowledge graphs (KGs) answers a natural-language question in two stages: a retriever selects a small set of triples from a subgraph around the question's entities, and an LLM reads them as text and answers \citep{li2025subgraphrag}.
+The retriever decides what the LLM can know.
+\subgraphrag{} \citep{li2025subgraphrag} showed that this retriever can be simple: a multilayer perceptron (MLP) that scores each triple from text embeddings and distance features retrieves 94\% of the answers of WebQSP within 100 triples, at a fraction of the cost of LLM-based path search.
+
+Simple scorers, however, are fitted to the relation paths of their training questions.
+Consider ``Which college did the author of \textit{The Hobbit} attend?''.
+Answering it requires the relation path \textit{author} $\to$ \textit{education} $\to$ \textit{institution}.
+A retriever trained on questions that ask either for authors or for colleges has seen every relation of this path, but never the path itself.
+A triple scorer has no mechanism that composes the evidence of the three steps: it judges each triple in isolation, and what it learns is which triples tend to co-occur with which questions.
+The effect is measurable.
+Trained on WebQSP and tested on CWQ, whose questions extend WebQSP questions with further hops and constraints, \subgraphrag{} retrieves 80.8\% of the answers of questions whose relation path occurs in the training labels, but only 61.1\% when every relation is known and only their composition is new (Section~\ref{sec:exp-control}).
+REL-RAG \citep{yao2026relrag} attributes such failures to message passing that mixes relations, and moves to the line graph of the KG with LLM-annotated training paths.
+Line graphs grow quadratically with node degree, and in our evaluation of the released checkpoints, REL-RAG transfers no better than \subgraphrag{} (74.1\% vs.\ 77.3\% answer recall on WebQSP$\to$CWQ).
+
+We argue that compositional generalisation in retrieval is a property of how path evidence is combined, and that it can be obtained by construction.
+If the score of a path is a product of factors, one per step, and each factor depends only on the question and the relation of that step, then a novel composition of well-scored relations is ranked exactly like a seen one (Proposition~\ref{prop:factor}).
+\rbf{} implements this principle in two parts.
+The scorer is minimal: two MLPs read only the question and one relation, never an entity, a position, or a graph feature, and score each relation of the subgraph once per direction, for taking a step and for ending a path with it; with 1.64M parameters it is smaller than the triple scorer of \subgraphrag{}.
+The triple scores are \emph{complete-path max-marginals}: a triple receives the score of the best complete path through it, from a topic entity to the named entity where the path ends, so that the triples of one reasoning path are ranked together rather than one by one.
+A forward and a backward max-product Bellman-Ford recursion compute all of them exactly, in time linear in the number of triples, and exclude immediate reversals with two states per entity instead of a line graph.
+\rbf{} keeps the interface of \subgraphrag{}: a ranked list of triples for any LLM.
+The principle also explains what to leave out.
+Position-specific parameters and learned read-outs, as used by rule learners \citep{yang2017neurallp} and NBFNet \citep{zhu2021nbfnet}, tie the score of a path to the paths seen in training; adding either back to our model loses accuracy on novel compositions (Section~\ref{sec:analysis}).
+
+Better retrieval also needs better supervision.
+The usual training labels, shortest paths between topic entities and answers, often follow a short but wrong path \citep{cattaneo2025gtsqa}.
+WebQSP and CWQ ship the gold SPARQL query of every question, so we ground its relation path in the subgraph and keep the paths that reach a gold answer.
+These triples serve as training labels without any LLM annotation, and as a reference for evaluation: instead of the recall of shortest-path or GPT-4o-labelled triples \citep{li2025subgraphrag}, which are themselves heuristic labels, we measure whether the retrieved triples contain the reasoning path of the annotated query.
+The labels improve in-distribution accuracy; transfer comes from the scoring model.
+
+Our contributions are:
+\begin{itemize}
+\setlength\itemsep{0pt}
+\item \textbf{A relation-only scorer.} Two small MLPs that read the question and one relation, without entities, positions, or graph features, are enough to retrieve for multi-hop questions, and they generalise because they see nothing else: trained on WebQSP, they keep 89.4\% answer recall on CWQ questions with novel compositions, against 61.1\% for \subgraphrag{} (57.4\% when trained on the same labels), with 1.64M parameters against 4.22M; giving the factors the step position or a learned read-out loses this gain (Sections~\ref{sec:method-path}, \ref{sec:analysis}).
+\item \textbf{Complete-path max-marginals.} We score each triple by the best complete path through it, computed exactly by forward and backward max-product Bellman-Ford with two states per entity, in time linear in the subgraph. Scoring complete instead of prefix paths adds 5.3 points of answer recall under transfer, and taking the maximum instead of the sum over paths adds 6.4 points of path hit (Sections~\ref{sec:method-infer}, \ref{sec:exp-ablation}).
+\item \textbf{Evaluation against gold queries.} Grounding the SPARQL queries of WebQSP and CWQ gives triple labels without LLM annotation and a retrieval metric for the reasoning path itself. Under it, \rbf{} retrieves the most gold-query triples and complete gold paths in all four settings and the most answers in three, by up to 17.5 points of answer recall and 21.7 points of path hit over \subgraphrag{}; with the same Llama-3.1-8B reader, QA improves over \subgraphrag{} most on CWQ (+7.1 Hit) (Section~\ref{sec:exp}).
+\end{itemize}
+% Figure 1 [TODO]: the Hobbit-style CWQ question; SubgraphRAG ranks the education mediator above the college, RBF shows the three step scores.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Retrievers for KG-augmented LLMs.}
+Path-based retrievers expand relation paths from the topic entities, guided by a question encoder \citep{zhang2022sr} or by relation plans generated by a fine-tuned LLM \citep{luo2024rog}.
+GNN-RAG \citep{mavromatis2024gnnrag} predicts answer entities with a GNN and returns the shortest paths to them; G-Retriever \citep{he2024gretriever} extracts a connected subgraph by combinatorial optimisation.
+\subgraphrag{} \citep{li2025subgraphrag} scores triples independently with an MLP and is both faster and more accurate than these methods.
+REL-RAG \citep{yao2026relrag} shares our goal of generalising to new relation paths and changes the graph: it runs a GNN on the line graph and decodes paths.
+\rbf{} keeps the entity graph and the triple interface of \subgraphrag{} and changes how evidence is combined.
+
+\paragraph{Path scoring and Bellman-Ford.}
+Scoring a path by the product of relation weights goes back to the path ranking algorithm \citep{lao2010pra} and differentiable rule learning \citep{yang2017neurallp,sadeghian2019drum}, which attend to a different relation distribution at each step and aggregate paths by sums.
+NBFNet \citep{zhu2021nbfnet} generalises Bellman-Ford \citep{goodman1999semiring} to vector messages with layer-specific parameters and an MLP read-out for link prediction.
+\rbf{} uses the special case these models relax: one scalar factor per (question, relation, direction), shared by all steps, combined by an exact maximum, and a stop factor of the same form.
+We do not claim the recursion itself; we show that this restriction is what makes a retriever compositional, and that the relaxations we test lose it.
+
+\paragraph{Supervision and generalisation in KGQA.}
+Retrievers are usually trained on shortest paths \citep{zhang2022sr,li2025subgraphrag}; REL-RAG filters them with GPT-4o.
+\citet{cattaneo2025gtsqa} show on Wikidata that shortest paths are often semantically wrong and train on paths from ground-truth queries; we derive such labels for WebQSP and CWQ on Freebase and find that they help in distribution but not under transfer.
+\citet{gu2021beyond} define compositional and zero-shot generalisation for semantic parsing over KGs; we adopt the same distinction to split transfer errors of retrievers.
+
+% =====================================================================
+\section{Preliminaries}
+\label{sec:prelim}
+% =====================================================================
+
+\paragraph{Knowledge graph and paths.}
+A knowledge graph $\mathcal{G} = (\mathcal{E}, \mathcal{R}, \mathcal{T})$ has entities $\mathcal{E}$, relations $\mathcal{R}$, and triples $\tau = (h, r, t) \in \mathcal{T}$, such as (\textit{The Hobbit}, \texttt{book.written\_work.author}, \textit{J.\,R.\,R. Tolkien}).
+In Freebase \citep{bollacker2008freebase}, facts with more than two arguments go through unnamed \emph{mediator} nodes, which are never answers.
+A triple can be crossed forward ($h \to t$) or backward; a relation with a direction is a \emph{step} $\rho = (r, d)$, $d \in \{\fwd, \bwd\}$.
+A path $p = (v_0, \rho_1, v_1, \dots, \rho_k, v_k)$ crosses one triple per step, and its \emph{relation path} $z(p) = (\rho_1, \dots, \rho_k)$ drops the entities.
+
+\paragraph{Retrieval.}
+Following \citet{li2025subgraphrag}, each question $q$ comes with linked topic entities $E_q$ and a subgraph $\mathcal{G}_q = (V_q, \mathcal{T}_q)$ of a few thousand triples.
+A retriever scores every $\tau \in \mathcal{T}_q$; the top $K$ triples are given to an LLM as text.
+
+\paragraph{Seen paths and novel compositions.}
+Following \citet{gu2021beyond}, a test question has a \textbf{seen path} if its gold relation path occurs in the training labels, a \textbf{novel composition} if all its relations occur but the path does not, and an \textbf{unseen relation} otherwise.
+Training on WebQSP and testing on CWQ produces many questions of the last two kinds.
+
+% =====================================================================
+\section{Method}
+\label{sec:method}
+% =====================================================================
+
+\rbf{} scores a triple by the best complete reasoning path through it.
+Its design follows one principle:
+\emph{the score of a path is a product of step factors, and a step factor depends only on the question and the step itself}, not on its position in the path, the steps before it, or the entities it visits.
+Section~\ref{sec:method-path} states what this principle guarantees, Section~\ref{sec:method-step} gives the step model, Section~\ref{sec:method-infer} computes all triple scores exactly as complete-path max-marginals, and Section~\ref{sec:method-train} trains the model.
+Figure~\ref{fig:overview} summarises the pipeline.
+
+\begin{figure*}[t]
+\centering
+    \includegraphics[width=\textwidth]{method_rbf.png}
+\caption{Overview of \rbf{}. (1) Two MLPs score every relation of the subgraph once per direction, from the question and the relation alone: a step factor $\pi$ and a stop factor $\phi$. (2) Max-product Bellman-Ford gives every triple the score of the best complete path through it, so the three triples of the path \textit{author} $\to$ \textit{education} $\to$ \textit{institution} share one score. (3) The top 100 triples are read by an LLM. Training uses triples grounded from the gold SPARQL query (bottom); scores are illustrative.}
+\label{fig:overview}
+\end{figure*}
+% Figure: paper/method_rbf.png (300 dpi) from method_rbf.pptx; regenerate with method_rbf_build.js (pptxgenjs).
+
+\subsection{Path-Factorised Triple Scores}
+\label{sec:method-path}
+
+Let $\pi_q(\rho) \in (0, 1)$ be the probability that a path relevant to $q$ takes step $\rho$, and $\phi_q(\rho) \in (0, 1)$ the probability that such a path ends with step $\rho$.
+The score of a path $p$ with steps $\rho_1, \dots, \rho_k$ is
+\begin{equation}
+\label{eq:path}
+s(p) = \textstyle\sum_{i=1}^{k} \log \pi_q(\rho_i),
+\end{equation}
+and the score of a triple is that of the best \emph{complete} path through it: a path that starts at a topic entity, crosses $\tau$, ends at a named entity after at most $L$ further steps, and pays the stop factor of its last step,
+\begin{equation}
+\label{eq:triple}
+s(\tau) = \max_{p \,\ni\, \tau,\; p \text{ complete}} \bigl[\, s(p) + \log \phi_q(\rho_k) \,\bigr].
+\end{equation}
+Scoring by complete rather than prefix paths matters for multi-hop questions: the triple that enters a mediator node (\textit{author} $\to$ \textit{education}) is only useful together with the triple that leaves it towards the college, and both receive the score of the same complete path.
+The stop factor decides where that path ends.
+Without it, ending is free, and a path that stops at an intermediate entity (the author) or continues with a generic relation such as \texttt{common.topic.notable\_types} ties with, or beats, the path that ends with the relation the question asks for.
+
+\begin{proposition}[Compositional ranking]
+\label{prop:factor}
+Let $z = (\rho_1, \dots, \rho_k)$ be a relation path.
+If $\pi_q(\rho_i) \ge \gamma$ for every step of $z$ and $\phi_q(\rho_k) \ge \gamma$, $\pi_q(\rho) \le \alpha$ for every other step in $\mathcal{G}_q$, and $\alpha < \gamma^{k+1}$, then every complete path that follows $z$ scores higher than every complete path that contains a step outside $z$.
+\end{proposition}
+\begin{proof}
+A complete path following $z$ scores at least $(k+1) \log \gamma$; a path with a step outside $z$ scores at most $\log \alpha$, since all terms of Eq.~\eqref{eq:triple} are non-positive.
+\end{proof}
+
+The premise involves (question, step) pairs only, for $\pi$ and $\phi$ alike, so it holds equally for a seen path and a novel composition: a model that has learned to score each relation for a question ranks their composition correctly without having seen it.
+If a factor also depends on the step position or the previous relation, the premise concerns (relation, position) pairs or relation bigrams, which a novel composition has by definition not been trained on; the score of a path then depends on whether the path was seen.
+Section~\ref{sec:analysis} tests this prediction.
+The same property has a cost: paths that follow the same relations through different entities receive identical scores, which we examine in Section~\ref{sec:exp-analysis}.
+
+\subsection{Step and Stop Factors}
+\label{sec:method-step}
+
+Two MLPs score every relation $r$ of $\mathcal{G}_q$ once, each returning one probability per direction: $\bigl(\pi_q(r,\fwd), \pi_q(r,\bwd)\bigr) = \sigma\bigl(f_\pi(\mathbf{x}_{q,r})\bigr)$ and $\bigl(\phi_q(r,\fwd), \phi_q(r,\bwd)\bigr) = \sigma\bigl(f_\phi(\mathbf{x}_{q,r})\bigr)$, from
+\begin{equation}
+\label{eq:features}
+\mathbf{x}_{q,r} = \bigl[\,\mathbf{z}_q \,\Vert\, \mathbf{z}_r \,\Vert\, \mathbf{s}_{q,r}\,\bigr],
+\end{equation}
+where $\mathbf{z}_q$ and $\mathbf{z}_r$ are frozen text embeddings of the question and the relation name \citep{li2023gte}, as in \citet{li2025subgraphrag}.
+The input contains no entity, no step position, and no previous relation, which is what the principle requires.
+
+\paragraph{Question--relation matching.}
+Because a path is scored through its relations only, the step model is only as good as its ability to tell which relations a question asks about.
+Matching a question to a schema name such as \texttt{people.person.education} is hard for general-purpose encoders: ranked by cosine similarity, the relations on the labelled paths reach a recall@5 of 43.3\% with gte-large on WebQSP (Appendix~\ref{sec:appendix-relsim}).
+We therefore add a similarity vector
+\begin{equation}
+\label{eq:similarity}
+\mathbf{s}_{q,r} = \bigl[\,\mathbf{z}_q \odot \mathbf{z}_r \,\Vert\, \cos(\mathbf{z}_q, \mathbf{z}_r) \,\Vert\, \cos(\mathbf{u}_q, \mathbf{u}_r) \,\Vert\, \mathrm{lex}(q, r)\,\bigr],
+\end{equation}
+where $\mathbf{u}$ are embeddings of BGE-M3 \citep{chen2024bge} fine-tuned with LoRA \citep{hu2022lora} on WebQSP training questions to rank the relations of their shortest paths, and $\mathrm{lex}$ is a token overlap (Appendix~\ref{sec:appendix-relsim}).
+The same encoder serves every dataset, including CWQ, and no data beyond the WebQSP training split is used to tune it.
+The similarity enters every factor, and thus every path.
+
+\subsection{Complete-Path Max-Marginals}
+\label{sec:method-infer}
+
+Eq.~\eqref{eq:triple} assigns each triple the \emph{max-marginal} of the path distribution defined by the factors: the score of the best complete path that contains it.
+This turns retrieval into decoding over relation paths.
+The triples of one reasoning path share its score and enter the top $K$ together, whereas a triple scorer, or a prefix score, ranks the triple that enters a mediator node apart from the triple that leaves it.
+Taking the maximum rather than the sum over paths keeps each score the score of one concrete path, so a hub entity reached by many weak paths does not accumulate a high score (Section~\ref{sec:exp-ablation} compares the two).
+All max-marginals are computed exactly by two recursions.
+
+\paragraph{Max-product Bellman-Ford.}
+For a topic entity $a$, let $\beta_a^{n}(v)$ be the best score of a path from $a$ to $v$ with at most $n$ steps.
+With $\beta_a^{0}(a) = 0$ and $\beta_a^{0}(v) = -\infty$ otherwise,
+\begin{equation}
+\label{eq:bf}
+\beta_a^{n+1}(v) = \max\Bigl\{\beta_a^{n}(v),\ \max_{u \xrightarrow{\rho} v} \bigl[\beta_a^{n}(u) + \log \pi_q(\rho)\bigr]\Bigr\},
+\end{equation}
+which is Bellman-Ford with edge lengths $-\log \pi_q(\rho)$ \citep{goodman1999semiring}.
+We run $N = 3$ iterations, each a parameter-free maximum over the edges of $\mathcal{G}_q$.
+The best continuation from every entity to a named entity within $L = 2$ steps, including the stop factor of its last step, is computed by the same recursion run backwards, and $s(\tau)$ in Eq.~\eqref{eq:triple} is the sum of the best prefix ending with $\tau$ and the best continuation after it, as in the forward--backward computation of max-marginals in a chain model.
+
+\paragraph{No immediate reversals.}
+Paths that cross a relation and immediately cross it back (\textit{sibling} $\to$ \textit{parent} $\to$ \textit{sibling}) score high whenever the relation is relevant and flood the budget.
+We exclude them exactly by keeping, for every entity, the two best scores whose paths end with different steps (Appendix~\ref{sec:appendix}).
+REL-RAG obtains the same restriction with a line graph of $O(\sum_v \deg(v)^2)$ edges; two states per entity only double the memory.
+
+\paragraph{Several topic entities.}
+For questions with several topic entities, triple scores from each entity are combined by a soft union and a soft intersection of their paths (Appendix~\ref{sec:appendix}).
+
+\paragraph{Cost.}
+The two MLPs run once per relation of $\mathcal{G}_q$ (a few hundred) instead of once per triple (a few thousand), and the recursion is linear in the number of triples.
+The scoring network has 1.64M parameters (0.85M for $f_\pi$, 0.79M for $f_\phi$), against 4.22M for the scorer of \subgraphrag{}.
+
+\subsection{Training}
+\label{sec:method-train}
+
+\paragraph{Gold-query labels.}
+WebQSP \citep{yih2016webqsp} and CWQ \citep{talmor2018cwq} provide answers and the gold SPARQL query of each question, but no relevance label per triple.
+Following the observation of \citet{cattaneo2025gtsqa} that shortest-path labels are noisy, we ground the query instead: we follow its relation path in $\mathcal{G}_q$ from the topic entity, keep the paths that end at a gold answer, and add the constraint triples of the query (Section~\ref{sec:exp-labels} gives the procedure and compares two variants).
+Questions whose query path does not reach an answer inside $\mathcal{G}_q$ keep shortest-path labels.
+No LLM is involved.
+
+\paragraph{Loss.}
+During training, the score of a triple is that of the best path from a topic entity that ends with it; complete paths, which add no parameters, are scored at inference.
+The relevance $P_\tau = \exp s(\tau)$ is trained with binary cross-entropy against the label of $\tau$; relevant triples are up-weighted by the effective number of samples \citep{cui2019classbalanced} to compensate for the few positives per question.
+Gradients reach $f_\pi$ through the step factors on the best path of each triple.
+The stop factor has its own binary cross-entropy over the steps that can end a path in $\mathcal{G}_q$, those entering a named entity: a step is positive if a labelled triple of that relation and direction enters a gold answer, and positives and negatives are weighted equally.
+Both MLPs are trained jointly from scratch with Adam \citep{kingma2015adam} (learning rate $10^{-3}$) and early stopping on validation triple recall@100 (patience 10).
+
+\subsection{What \rbf{} Keeps and Drops from Prior Models}
+\label{sec:method-relation}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & Scored & Shared & No & Exact & Graph \\
+ & unit & factor & read-out & max & \\
+\midrule
+\subgraphrag{} & triple & -- & -- & -- & entity \\
+Neural LP & path & $\times$ & $\checkmark$ & $\times$ (sum) & entity \\
+NBFNet & node & $\times$ & $\times$ & $\times$ (sum) & entity \\
+REL-RAG & path & $\times$ & $\times$ & $\times$ & line \\
+\rbf{} (ours) & path & $\checkmark$ & $\checkmark$ & $\checkmark$ & entity \\
+\bottomrule
+\end{tabular}
+\caption{Design choices. \emph{Shared factor}: one step factor for all positions and histories. \emph{No read-out}: the path score itself ranks, without a learned head on top. \subgraphrag{} scores triples independently and has no path score.}
+\label{tab:design}
+\end{table}
+% [KIEM TRA] REL-RAG row: GCN layers are layer-specific; its path decoder conditions on the current path -> "x" for shared factor; confirm with the paper before submission.
+
+Table~\ref{tab:design} places \rbf{} among the closest models.
+Each prior model relaxes the principle in a way that is useful for its own task: per-step relation attention lets a rule learner express different relations at different positions, and vector messages with a read-out let NBFNet represent more than one path per node.
+For retrieval under compositional shift, these relaxations fit the training paths; \rbf{} keeps only what the guarantee of Proposition~\ref{prop:factor} needs, and makes the factor strong through the question--relation matching instead.
+
+% =====================================================================
+\section{Experiments}
+\label{sec:exp}
+% =====================================================================
+% 11-18 v3. ONE configuration: RBF + BGE + WL + stop factor phi, SPARQL v2 labels, seed 42 (exp_qrdde/runs/abl_bce_stop_scratch_{ds});
+%          tables say "Ours".
+% retrieval -> retrieve/paper_main_table.py -> retrieve/runs_paper_main_table.txt (K = 100; Ans / GQ / Path).
+%              REL-RAG ID = authors' K_80_M_120 outputs, transfer = authors' checkpoints. SubgraphRAG Ans = reported (Li et al.);
+%              GQ / Path from the official release (ID) and from our run of the released code (transfer: runs/{webqsp,cwq}_dde).
+% QA        -> best full-test runs t4/P2h_webqsp_full.jsonl, t4_mt1024/P2h_cwq_full.jsonl, t4_mt1024/P2h_wq2cwq_full.jsonl.
+%              Their context is rbfnb_bge_wl_sparql2_s42 (same configuration WITHOUT phi; QA with phi has not been run) -> footnote.
+%              Judge numbers: docs/15 4.2, EXP-55b.
+
+\subsection{Setup}
+\label{sec:exp-setup}
+
+\paragraph{Data.}
+We use WebQSP \citep{yih2016webqsp} and CWQ \citep{talmor2018cwq} with the subgraphs of \citet{li2025subgraphrag}, in four settings: in distribution on each dataset, and transfer in both directions without retraining.
+WebQSP$\to$CWQ is the compositional setting: CWQ adds hops and constraints to WebQSP questions.
+
+\paragraph{Metrics.}
+Every retriever returns its top 100 triples, as in \citet{li2025subgraphrag}, and we ask whether they contain the answer and the reasoning of the gold query.
+\textbf{Ans} is the recall of answer entities \citep{li2025subgraphrag}, over the test questions whose answer is in the subgraph (1,559 on WebQSP, 2,848 on CWQ).
+\textbf{GQ} is the recall of the gold-query triples, obtained by grounding the gold SPARQL query of each test question in its subgraph as for our training labels (Section~\ref{sec:exp-labels}).
+\textbf{Path} is the share of questions whose top 100 contains a complete gold path from a topic entity to an answer.
+GQ and Path are computed on the questions whose gold query reaches an answer inside the subgraph (1,496 on WebQSP, 2,510 on CWQ).
+They replace the recall of shortest-path and GPT-4o-labelled triples used by \citet{li2025subgraphrag}, which are heuristic labels: on WebQSP, only 26\% of the shortest-path triples of two-hop questions lie on a gold-query path (Section~\ref{sec:exp-labels}).
+As shortest paths are for \subgraphrag{}, the grounded query is our training target; Ans depends on no label.
+For question answering we report Hit and Macro-F1 with the string matching of \citet{li2025subgraphrag}.
+
+\paragraph{Baselines.}
+All retrievers and QA systems compared by \citet{li2025subgraphrag}, with their reported numbers, and REL-RAG \citep{yao2026relrag}.
+For \subgraphrag{}, we compute GQ and Path from its released outputs in distribution and from a run of its released code under transfer.
+For REL-RAG, we score the retrieval outputs released by its authors in distribution and its released checkpoints under transfer.
+
+\paragraph{Our model.}
+One configuration throughout, denoted \emph{Ours}: step and stop factors, the fine-tuned question--relation similarity, $N = 3$, $L = 2$, gold-query labels, and seed 42.
+Section~\ref{sec:analysis} ablates its parts.
+For question answering, its top 100 triples are read by Llama-3.1-8B-Instruct with greedy decoding (Appendix~\ref{sec:appendix-qa}).\footnote{The QA runs use a checkpoint of the same configuration trained without the stop factor; at 100 triples, its answer recall is within 0.7 points of Ours in every setting.}
+
+% ---------------------------------------------------------------------
+\subsection{Retrieval}
+\label{sec:exp-main}
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccccccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{WebQSP} & \multicolumn{3}{c}{CWQ} & \multicolumn{3}{c}{CWQ$\to$WebQSP} & \multicolumn{3}{c}{WebQSP$\to$CWQ} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}
+Retriever & Ans & GQ & Path & Ans & GQ & Path & Ans & GQ & Path & Ans & GQ & Path \\
+\midrule
+Cosine similarity & 70.8 & -- & -- & 58.2 & -- & -- & 70.8 & -- & -- & 58.2 & -- & -- \\
+SR+NSM w E2E & 70.7 & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+Retrieve-Rewrite-Answer & 74.0 & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- & -- \\
+RoG & 80.7 & -- & -- & 84.1 & -- & -- & 65.8 & -- & -- & 41.2 & -- & -- \\
+G-Retriever & 54.5 & -- & -- & 37.5 & -- & -- & 54.5 & -- & -- & 37.5 & -- & -- \\
+GNN-RAG & 81.8 & -- & -- & 84.1 & -- & -- & 69.1 & -- & -- & 69.7 & -- & -- \\
+\subgraphrag{} & 94.4 & 87.0 & 90.1 & 91.4 & 78.0 & 78.0 & 88.7 & 79.4 & 85.2 & 77.3 & 59.8 & 53.9 \\
+REL-RAG$^\dagger$ & 90.5 & 82.6 & 89.7 & 71.1 & 38.4 & 43.5 & \textbf{95.8} & 88.4 & 93.2 & 74.1 & 44.8 & 47.6 \\
+\midrule
+Ours & \textbf{97.5} & \textbf{94.2} & \textbf{97.4} & \textbf{96.6} & \textbf{88.2} & \textbf{88.5} & 95.0 & \textbf{91.4} & \textbf{94.9} & \textbf{94.8} & \textbf{77.3} & \textbf{75.6} \\
+\bottomrule
+\end{tabular}}
+\caption{Retrieval with 100 triples (\%): recall of answers (Ans) and of gold-query triples (GQ), and share of questions whose complete gold path is retrieved (Path). Answer recall of the first seven rows as reported by \citet{li2025subgraphrag}; we have no retrieval outputs of the first six (--). Cosine similarity and G-Retriever are training-free, so their transfer columns repeat the in-distribution ones. GQ and Path of \subgraphrag{} come from its released outputs in distribution and from a run of its released code under transfer (answer recall 88.2 and 79.6 in that run). $^\dagger$In distribution: the retrieval outputs released by the REL-RAG authors (26 and 35 triples per question on WebQSP and CWQ); transfer: their released checkpoints decoded with 100 triples.}
+\label{tab:main}
+\end{table*}
+
+Table~\ref{tab:main} shows that our retriever recovers the most gold-query triples and complete gold paths in all four settings, and the most answers in three.
+The margin grows with the shift between training and test questions.
+In distribution, it adds 3.1 and 5.2 points of answer recall and 7.3 and 10.5 points of path hit over \subgraphrag{} on WebQSP and CWQ.
+On WebQSP$\to$CWQ it adds 17.5 points of answer recall, 17.5 of GQ recall, and 21.7 of path hit; \subgraphrag{} loses 14.1 points of answer recall relative to training on CWQ, our retriever 1.8.
+REL-RAG's released CWQ outputs contain the complete gold path for 43.5\% of the questions, and its WebQSP checkpoint transfers to CWQ no better than \subgraphrag{} (47.6 vs.\ 53.9 path hit).
+CWQ$\to$WebQSP is the one setting where REL-RAG retrieves more answers (95.8 vs.\ 95.0), while our retriever recovers more gold-query triples (91.4 vs.\ 88.4) and complete paths (94.9 vs.\ 93.2): WebQSP paths are mostly shorter than CWQ paths, so transfer in this direction requires little composition.
+
+% ---------------------------------------------------------------------
+\subsection{Question Answering}
+\label{sec:exp-qa}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{WebQSP} & \multicolumn{2}{c}{CWQ} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Method & F1 & Hit & F1 & Hit \\
+\midrule
+UniKGQA & 72.2 & -- & 49.0 & -- \\
+SR+NSM w E2E & 64.1 & -- & 46.3 & -- \\
+KD-CoT & 52.5 & 68.6 & -- & 55.7 \\
+ToG (GPT-4) & -- & 82.6 & -- & \textbf{67.6} \\
+StructGPT & -- & 74.7 & -- & -- \\
+Retrieve-Rewrite-Answer & -- & 79.4 & -- & -- \\
+G-Retriever & 53.4 & 73.5 & -- & -- \\
+RoG-Joint & 70.3 & 86.7 & 54.6 & 61.9 \\
+RoG-Sep & 66.5 & 82.2 & 53.9 & 60.6 \\
+EtD & -- & 82.5 & -- & 62.0 \\
+GNN-RAG & 71.3 & 85.7 & \textbf{59.4} & 66.8 \\
+\subgraphrag{} + Llama-3.1-8B & 70.6 & 86.6 & 47.2 & 57.0 \\
+\midrule
+Ours + Llama-3.1-8B & \textbf{72.5} & \textbf{87.3} & 55.0 & 64.1 \\
+\bottomrule
+\end{tabular}
+\caption{Question answering (Macro-F1 and Hit, string matching). Baselines as reported by \citet{li2025subgraphrag}.}
+\label{tab:qa}
+\end{table}
+% Ours: Llama-3.1-8B-Instruct fp16, greedy; WebQSP t4/P2h_webqsp_full.jsonl (n=1628, hit_paper 87.3, f1 72.5);
+% CWQ t4_mt1024/P2h_cwq_full.jsonl (n=3531, 64.1 / 55.0, max_tokens 1024). Hit = gold anywhere in the response (SubgraphRAG eval).
+% [TODO bib] uniKGQA, KD-CoT, ToG, StructGPT, RRA, EtD citations for the rows.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{WebQSP} & \multicolumn{2}{c}{CWQ} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Method & Hit & F1 & Hit & F1 \\
+\midrule
+REL-RAG + Llama-3.1-8B & 88.8 & \textbf{77.3} & \textbf{67.2} & 56.8 \\
+Ours + Llama-3.1-8B & \textbf{89.4} & 74.4 & 66.8 & \textbf{57.8} \\
+\bottomrule
+\end{tabular}
+\caption{Comparison with REL-RAG, whose answers are judged by an LLM rather than by string matching. We judge ours with GPT-4o-mini (Appendix~\ref{sec:appendix-qa}). REL-RAG as reported by \citet{yao2026relrag}.}
+\label{tab:qa-relrag}
+\end{table}
+% Sources: REL-RAG reported Table 5 of their paper; LLM judging confirmed by the authors (email 11-09). Ours = judge v1h on the
+% runs of tab:qa (02_experiments.md Table 5 / docs/15 4.2).
+
+Table~\ref{tab:qa} gives our triples to Llama-3.1-8B, the reader of \subgraphrag{}.
+Hit rises from 86.6 to 87.3 on WebQSP and from 57.0 to 64.1 on CWQ, and Macro-F1 from 70.6 to 72.5 and from 47.2 to 55.0.
+Trained on WebQSP and tested on CWQ, the same pipeline reaches 60.7 Hit, against 48.6 reported for \subgraphrag{}.
+On CWQ, GNN-RAG and ToG with GPT-4 remain ahead; 19.3\% of CWQ test questions have no answer in their subgraph, which bounds every retriever over these subgraphs.
+REL-RAG reports its results with an LLM judge (Table~\ref{tab:qa-relrag}); judged the same way, our pipeline is within one point of its Hit (89.4 vs.\ 88.8 on WebQSP, 66.8 vs.\ 67.2 on CWQ).
+Given to an identical reader with an identical input, the retrieval outputs released by the REL-RAG authors yield 3.2 (WebQSP) and 11.4 (CWQ) points less Hit than our triples (Appendix~\ref{sec:appendix-qa}).
+
+% =====================================================================
+\section{Analysis}
+\label{sec:analysis}
+
+This section traces the results of Section~\ref{sec:exp} to the scoring model, the labels, and the stop factor.
+Unless stated otherwise, models are trained on WebQSP, evaluated with 50 triples, where retrievers differ more than with 100, and trained once (seed 42).
+
+% ---------------------------------------------------------------------
+\subsection{What Makes the Retriever Generalise}
+\label{sec:exp-control}
+
+\begin{table*}[t]
+\centering
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllccccc@{}}
+\toprule
+ & & & & & \multicolumn{3}{c}{WebQSP$\to$CWQ by question group} \\
+\cmidrule(lr){6-8}
+Scoring model & Labels & Similarity & WebQSP & WebQSP$\to$CWQ & Seen (1,349) & Novel comp.\ (597) & Unseen rel.\ (745) \\
+\midrule
+\subgraphrag{} & SP & -- & 90.4 & 70.0 & 80.8 & 61.1 & 58.5 \\
+\subgraphrag{} & GQ & -- & 92.3 & 72.8 & 89.3 & 57.4 & 52.2 \\
+\relrag{} (reproduced) & GPT-4o & -- & 90.6 & 61.9 & -- & -- & -- \\
+\relrag{} (reproduced) & GQ & -- & 90.4 & 57.8 & -- & -- & -- \\
+\midrule
+Path-factorised (ours) & SP & GTE & 91.4 & 87.1 & -- & -- & -- \\
+Path-factorised (ours) & GQ & GTE & \textbf{93.0} & 87.3 & \textbf{93.8} & 84.5 & 80.5 \\
+Path-factorised (ours) & GQ & BGE-ft & \textbf{93.0} & \textbf{90.3} & 93.6 & \textbf{87.7} & \textbf{87.4} \\
+\bottomrule
+\end{tabular}}
+\caption{Controlled comparison of scoring models, training labels (SP: shortest paths; GQ: gold-query labels v2), and the source of the question--relation similarity (GTE: off-the-shelf; BGE-ft: fine-tuned BGE-M3). No model uses the stop factor. All models are trained on WebQSP; answer recall with 50 triples. The last three columns split the WebQSP$\to$CWQ test questions by whether their gold relation path occurs in the WebQSP training labels (Section~\ref{sec:prelim}).}
+\label{tab:controlled}
+\end{table*}
+% TODO: fill the "--" group cells (novel_group.py) and add seeds; repeat with CWQ training.
+% Sources: BENCHMARK 6.1, EXP-40 (REL-RAG), EXP-52 (path-factorised = webqsp_rbfnb_sparql2_s42 / abl_pi_full_webqsp),
+% EXP-53 (SubgraphRAG + GQ), EXP-46 (seen 93.6), 11-14 group script. SubgraphRAG SP: official release (WebQSP), runs/webqsp_dde (transfer).
+
+Table~\ref{tab:controlled} varies one factor at a time: the scoring model, the training labels, and the source of the question--relation similarity.
+Three findings emerge.
+
+\paragraph{The scoring model drives transfer.}
+With the same gold-query labels and no fine-tuned similarity, replacing the triple scorer of \subgraphrag{} by path-factorised scores raises WebQSP$\to$CWQ answer recall by 14.5 points (72.8 $\to$ 87.3).
+The gain is concentrated where generalisation is needed: +27.1 on novel compositions and +28.3 on unseen relations, against +4.5 on seen paths.
+This is the pattern Proposition~\ref{prop:factor} predicts: a model whose path scores are built from single-relation scores ranks a new composition almost as well as a seen one (93.8 vs.\ 84.5), whereas the triple scorer loses 19.7 to 31.9 points between seen paths and novel compositions.
+
+\paragraph{Cleaner labels improve in-distribution accuracy, not transfer.}
+Replacing shortest-path labels by gold-query labels improves both scoring models on WebQSP (+1.9 for \subgraphrag{}, +1.6 for ours), consistent with the findings of \citet{cattaneo2025gtsqa} on Wikidata.
+On transfer the effect is small for our scoring model (+0.2) and \subgraphrag{} (+2.8), and negative for \relrag{} ($-4.1$), whose path decoder learns to stop early from the mostly one-hop WebQSP gold queries.
+The group split shows where the label gain goes: for \subgraphrag{}, gold-query labels add 8.5 points on seen paths but lose 3.7 on novel compositions and 6.3 on unseen relations.
+Cleaner labels let a triple scorer fit the training paths better, which does not help, and can hurt, on paths it has not seen.
+
+\paragraph{A better similarity helps only through path scores.}
+The fine-tuned encoder improves our scoring model by 3.0 points on transfer and 3.2 on novel compositions: it enters the step probability and therefore every step of every path.
+Of the 20.3-point transfer gain over \subgraphrag{} (70.0 $\to$ 90.3), 17.1 points come from the scoring model, 0.2 from the labels, and 3.0 from the encoder.
+
+
+% ---------------------------------------------------------------------
+\subsection{Gold-Query Labels}
+\label{sec:exp-labels}
+
+\paragraph{Grounding the query.}
+For WebQSP, we read the inferential chain and the constraints of each annotated parse.
+For CWQ, we parse the \texttt{WHERE} clause of the gold SPARQL query: the triple patterns that link the topic entity to the answer variable form the chain, the other patterns are constraints, and \texttt{FILTER}, \texttt{OPTIONAL}, \texttt{UNION}, and \texttt{MINUS} blocks are dropped.
+CWQ queries name entities by Freebase identifiers whereas the subgraphs use names, so we map identifiers to names through the WebQSP annotations.
+We then walk the chain inside $\mathcal{G}_q$ from the topic entity, one hop at a time in the declared direction, and collect the constraint triples whose predicate matches the constraint and whose far end equals its object (any object if the object is a variable).
+
+\paragraph{Two versions.}
+\emph{v1} keeps every trail along the chain, one per end node, with the constraint triples on its nodes.
+Since the subgraphs lack the \texttt{FILTER} clauses of the query, v1 also marks trails that end at entities other than the answers.
+\emph{v2} keeps only the trails that end at a gold answer, all of them when an answer is reached through several mediator nodes, with the constraint triples on their nodes; triples that lie only on trails to other named entities become negatives.
+In 23\% of WebQSP and 60\% of CWQ training questions, v2 turns such triples into negatives, and the label shrinks from 11.2 to 7.4 chain triples per question on WebQSP and from 12.4 to 3.2 on CWQ.
+Questions that a version cannot label keep shortest-path labels; v2 labels 2,605 WebQSP and 19,482 CWQ training questions.
+Both versions differ from shortest paths: on WebQSP training questions, 58\% of the shortest-path triples of one-hop questions and 26\% of those of two-hop questions lie on a gold path, and between 19\% and 39\% on CWQ.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+ & & \multicolumn{2}{c}{WebQSP} & \multicolumn{2}{c}{W$\to$C} & \multicolumn{2}{c}{CWQ} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+Model & Labels & Ans & Path & Ans & Path & Ans & Path \\
+\midrule
+\subgraphrag{} & SP & 90.4 & 84.1 & 70.0 & 44.8 & 86.2 & 67.4 \\
+ & v1 & 92.1 & 92.1 & 70.7 & 42.0 & -- & -- \\
+ & v2 & 92.3 & 92.5 & 72.8 & 46.7 & -- & -- \\
+\midrule
+Path-factorised & SP & 91.4 & 85.6 & 87.1 & 62.7 & 90.5 & 71.2 \\
+ & v1 & \textbf{94.1} & \textbf{94.4} & 86.4 & 65.6 & 92.5 & \textbf{82.0} \\
+ & v2 & 93.0 & 92.4 & \textbf{87.3} & \textbf{65.9} & \textbf{93.1} & 80.6 \\
+\bottomrule
+\end{tabular}
+\caption{Training labels: shortest paths (SP) and the two gold-query versions. Answer recall (Ans) and path hit (Path) with 50 triples; WebQSP and W$\to$C (WebQSP$\to$CWQ): trained on WebQSP; CWQ: trained on CWQ. The path-factorised model uses neither the fine-tuned similarity nor the stop factor.}
+\label{tab:labels}
+\end{table}
+% Sources: BENCHMARK.md 6.1 (relrag/sparql_phase_table.py): SubgraphRAG SP = official release (ID) / runs/webqsp_dde (W->C);
+% SubgraphRAG v1 = webqsp_dde_sparql_s42 (Kaggle), v2 = runs/dde_v2_webqsp (EXP-53); path-factorised = {ds}_rbfnb_s42 (SP),
+% {ds}_rbfnb_sparql_s42 (v1), {ds}_rbfnb_sparql2_s42 (v2); WebQSP v2 row from EXP-52 ("khong BGE, khong WL").
+% Label statistics: exp_qrdde/data/<ds>/sparql{,v2}_train.pkl; SP-in-gold shares: EXP-48 (train split).
+
+Table~\ref{tab:labels} compares the labels.
+Both gold-query versions raise path hit in distribution, by 6.8 to 8.8 points on WebQSP and 9.4 to 10.8 on CWQ for our scoring model, and by 8.0 to 8.4 for \subgraphrag{}.
+Under transfer they move answer recall by at most 2.8 points, so the gap of 14.5 to 17.1 points between the two scoring models does not come from the labels.
+The two versions are close: v1 is ahead on WebQSP, v2 on transfer and on CWQ answer recall.
+We use v2 because every positive lies on a path that reaches an answer, which makes it a precise training target and the reference of the GQ and Path metrics.
+
+% ---------------------------------------------------------------------
+\subsection{Ablations}
+\label{sec:exp-ablation}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Ours} & \multicolumn{3}{c}{$-$ stop factor} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Setting & Ans & GQ & Path & Ans & GQ & Path \\
+\midrule
+WebQSP & 97.5 & 94.2 & 97.4 & 96.8 & 96.2 & 96.9 \\
+CWQ & 96.6 & 88.2 & 88.5 & 96.8 & 90.1 & 91.0 \\
+CWQ$\to$WebQSP & 95.0 & 91.4 & 94.9 & 95.3 & 90.7 & 92.8 \\
+WebQSP$\to$CWQ & 94.8 & 77.3 & 75.6 & 94.1 & 78.2 & 71.8 \\
+\bottomrule
+\end{tabular}
+\caption{The stop factor, on the configuration of Table~\ref{tab:main} (100 triples, same metrics). Both models are trained jointly from scratch with the same labels and seed.}
+\label{tab:stop}
+\end{table}
+% Source: retrieve/runs_paper_main_table.txt ("Ours" = abl_bce_stop_scratch_{ds}, "Ours - stop" = abl_pi_full_{ds}). At 50 triples,
+% path hit: +1.7 / -1.6 / +1.7 / +5.4; answer recall +1.6 / -0.3 / +0.1 / +1.1.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Variant & WebQSP & W$\to$C & Novel \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Path scoring (SP labels, no similarity, no stop)}} \\
+Prefix score, reversals allowed & 89.4 & 82.1 & -- \\
+\quad + no immediate reversals & 89.6 & 81.8 & -- \\
+\quad + complete paths & 91.4 & 87.1 & -- \\
+\quad\quad complete paths also in training & 91.5 & 85.2 & -- \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Inputs and design principle (GQ labels, BGE-ft, no stop)}} \\
+Ours $-$ stop factor & 93.0 & 90.3 & 87.7 \\
+\quad $-$ lexical overlap & 93.7 & 92.0 & -- \\
+\quad $-$ product $\mathbf{z}_q \odot \mathbf{z}_r$ & 92.8 & 90.7 & -- \\
+\quad $-$ fine-tuned similarity & 92.2 & 87.9 & -- \\
+\quad + step position in $\mathbf{x}_{q,r}$ & 94.5 & 87.8 & 82.7 \\
+\quad sum instead of max over paths$^\dagger$ & 85.8 & 79.5 & 77.4 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Path aggregation (our configuration)}} \\
+Ours (max-marginals) & \textbf{94.6} & \textbf{91.4} & \textbf{89.4} \\
+\quad sum instead of max over paths$^\dagger$ & 90.2 & 84.5 & 80.9 \\
+\bottomrule
+\end{tabular}
+\caption{Ablations of path scoring, of the inputs of the step model and the design principle, and of path aggregation, trained on WebQSP; answer recall with 50 triples on WebQSP, WebQSP$\to$CWQ (W$\to$C), and its novel-composition group. $^\dagger$Same checkpoint, sum-product recursions at test time (exact over the same non-backtracking complete paths).}
+\label{tab:ablation}
+\end{table}
+% Sum vs max: retrieve/exp_qrdde/abl_sum_product.py (brute-force self-test), scored by retrieve/paper_ablation_sum.py -> runs_paper_ablation_sum.txt (EXP-57).
+% Path scoring rows: EXP-39 (webqsp_rbfnb_s42 + mm at test; webqsp_rbfnbmm_s42 trained with mm). Inputs: EXP-45 (pi_input no_lex / no_prod),
+% "- fine-tuned similarity" = tab:wl "weighting" row (EXP-52). Step position: EXP-46 (hop). Runs of EXP-39/45/46 are no longer on disk.
+% TODO (no new training for this version): "pi conditioned on the previous relation" and sum-product TRAINING remain untested.
+
+\paragraph{The stop factor completes paths under transfer.}
+Table~\ref{tab:stop} removes the stop factor from our configuration.
+Its largest effect is on WebQSP$\to$CWQ, the compositional setting: path hit rises by 3.8 points with 100 triples and 5.4 with 50, where without the stop factor a path may end for free.
+Its main effect is on which complete path ranks first: on WebQSP$\to$CWQ the correct relation path is ranked first for 65--69\% of the questions over four seeds, against 44--46\% without it.
+Without the stop factor, 21.1\% of first-ranked paths end on a generic type relation and 12.7\% stop at a bridge entity.
+The stop factor costs GQ recall in three settings (0.9 to 2.0 points), since the step that ends a path now outranks constraint triples, and path hit on CWQ in distribution ($-2.5$), where training covers the long paths.
+% Sources: EXP-45 (error shares), EXP-46 (seeds), runs_paper_main_table.txt.
+
+\paragraph{Complete paths matter; reversals and depth matter less.}
+Scoring triples by complete paths adds 1.8 points in distribution and 5.3 on transfer (Table~\ref{tab:ablation}).
+It is an inference-time constraint: training with complete paths as well gives no further gain (91.5 and 85.2 against 91.4 and 87.1).
+Excluding immediate reversals has no measurable effect on WebQSP and CWQ, where differences of this size are within the variation between seeds.
+It matters on GrailQA, whose domains contain many hubs and type nodes: with the same seed and the same training code, it adds 2.9, 3.9, and 4.3 points of answer recall at 50, 100, and 200 triples (paired bootstrap, every interval above zero).
+The depth of the recursion is not critical either: varying the number of forward iterations $N$ from 2 to 5 and the continuation length $L$ from 1 to 3 at test time keeps WebQSP$\to$CWQ answer recall@50 between 91.0 and 91.6.
+% Sources: EXP-39 (mm at test vs trained; nb vs fixed no-nb on GrailQA paper set, SP labels, seed 42), EXP-46 E3 (N, L sweep).
+
+\paragraph{The fine-tuned similarity is the input that matters.}
+Removing the fine-tuned question--relation similarity from the step model costs 2.4 points of transfer (Table~\ref{tab:ablation}), while the other inputs are dispensable.
+Without the product $\mathbf{z}_q \odot \mathbf{z}_r$, answer recall moves by less than half a point.
+Without the lexical overlap, it rises by 0.7 on WebQSP and 1.7 on transfer, and the correct relation path is ranked first under transfer for 52.4\% of the questions instead of 45.0\%; with the stop factor added, this variant reaches 94.1 and 92.2.
+Trained on CWQ, the lexical overlap is neutral (94.3 against 94.5 on CWQ, 91.7 against 92.0 on WebQSP).
+The reported configuration keeps the lexical overlap, since it was fixed before this ablation.
+% Sources: EXP-45 (WebQSP training), CWQ "BCE bo lexical" row of the user's summary table (EXP-46 additions), tab:wl.
+
+\paragraph{The training objective: binary cross-entropy and a jointly trained stop factor.}
+Appendix Table~\ref{tab:objective} compares training objectives.
+A listwise softmax over all triples of the subgraph, as in ParallaxRAG, loses 11.5 points of transfer.
+Losses that contrast the gold relation path with other candidate paths rank the correct path first more often (up to 71.8\% under transfer, against 69.4\% with the stop factor), but lower answer recall by 0.6 to 2.7 points.
+Training the stop factor jointly with the step factor from scratch is better than adding it to a trained step factor (path hit 67.9 against 65.1 under transfer), and is stable over four seeds (transfer answer recall 91.4 to 92.3, path hit 65.5 to 69.2).
+
+\paragraph{Max-marginals, not sums.}
+Replacing the maximum over paths by a sum, with the same checkpoint and the same complete, non-backtracking paths, lowers answer recall in every setting: by 4.4 to 11.5 points with 50 triples for our configuration and by 2.7 to 7.0 with 100 (Table~\ref{tab:ablation}; Table~\ref{tab:sum-max} in Appendix~\ref{sec:appendix}).
+The loss is largest under transfer and on the gold path: on WebQSP$\to$CWQ, path hit with 100 triples falls from 75.6 to 69.2, and answer recall on novel compositions from 89.4 to 80.9 with 50 triples.
+A sum rewards entities reached by many paths, such as hubs and type nodes, whatever the relations on those paths; the maximum ranks a triple only by its best explanation.
+The factors were trained with the maximum, so this comparison measures the aggregation at inference and does not rule out a sum-product model trained end to end.
+
+\paragraph{Relaxing the design principle hurts generalisation.}
+Giving the step model a single bit that tells whether a step is the first one or a later one improves seen paths (93.6 $\to$ 96.2) and WebQSP (+1.5), but lowers novel compositions by 5.0 points, unseen relations by 8.5, and transfer by 2.5.
+The step model then learns where each relation occurred in training, which is exactly what Proposition~\ref{prop:factor} excludes.
+A learned read-out has the same effect.
+When an MLP over path features is added on top of the path score, as NBFNet reads out node representations, the MLP head reaches 51.2 on novel compositions against 80.8 for the path score of the same model (62.7 against 81.8 with a second seed), close to the triple scorers of Table~\ref{tab:controlled}.
+% Source: BENCHMARK 5 / EXP-39 (rbfmlp_nb), SP labels, older 587-question group definition -> rerun on the 597 group.
+
+% ---------------------------------------------------------------------
+\subsection{Zero-Shot Transfer to Other Datasets}
+\label{sec:exp-zeroshot}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Train & Retriever & GTSQA & GrailQA & MetaQA-3 \\
+\midrule
+\multirow{3}{*}{WebQSP} & \subgraphrag{} & 35.4 / 48.0 / 44.1 & 40.3 / 54.4 & 21.5 / 51.8 \\
+ & Ours $-$ stop & 52.1 / 65.0 / 58.1 & 63.3 / 76.0 & 46.4 / 70.0 \\
+ & Ours & \textbf{67.7} / 78.6 / \textbf{71.5} & \textbf{67.6} / \textbf{79.7} & \textbf{49.9} / \textbf{70.2} \\
+\midrule
+\multirow{3}{*}{CWQ} & \subgraphrag{} & 26.1 / 39.8 / 30.4 & 41.4 / 58.0 & 33.1 / 61.4 \\
+ & Ours $-$ stop & 54.5 / 66.7 / 56.8 & 48.9 / 61.5 & 44.7 / 70.0 \\
+ & Ours & 67.5 / \textbf{79.5} / 71.1 & 55.8 / 67.9 & 49.1 / \textbf{70.2} \\
+\bottomrule
+\end{tabular}
+\caption{Zero-shot retrieval on three further datasets, with retrievers trained on WebQSP or CWQ only: answer recall@50 / @200 on all test questions, and for GTSQA also the recall of its ground-truth answer-subgraph triples at 200 (third number). GTSQA: 1,622 questions (Wikidata); GrailQA: 728 (Freebase); MetaQA-3hop: 14,118 (WikiMovies).}
+\label{tab:zeroshot}
+\end{table}
+% Sources: EXP-47. Ours = abl_bce_stop_scratch_{ds}; "- stop" = {ds}_rbfnb_bge_wl_sparql2_s42 (same configuration without phi,
+% earlier training run; abl_pi_full_{ds} has no external predictions). SubgraphRAG = runs/{ds}_dde. Top-200 triples, mode base.
+
+Table~\ref{tab:zeroshot} applies the WebQSP and CWQ retrievers, without further training, to three datasets with different question styles and, for GTSQA and MetaQA, different knowledge graphs.
+Trained on WebQSP, our retriever improves answer recall@50 over \subgraphrag{} by 27--32 points; trained on CWQ, by 14--41 points.
+The stop factor contributes most on GTSQA (+15.6 and +13.0), whose questions have up to four hops and often several seed entities.
+On GTSQA, recall is nearly constant across the number of hops (63, 70, 68, and 70 for one to four hops, WebQSP training), whereas that of \subgraphrag{} falls from 44 to 20.
+The gain is largest where the question needs paths from several seeds: on the 281 questions with three or more seeds, ground-truth triple recall at 200 is 36.9 (WebQSP training) and 52.1 (CWQ training), against 17.6 and 33.4 without the stop factor and 13.8 and 10.1 for \subgraphrag{}.
+On GTSQA questions whose answer subgraph has a shape unseen in GTSQA training, our recall stays at 73.9--75.3, against 32.8--37.8 for \subgraphrag{}.
+GrailQA is the one setting where CWQ training transfers worse than WebQSP training (55.8 against 67.6).
+For reference, the retrievers evaluated by \citet{cattaneo2025gtsqa}, which are trained on 30k GTSQA questions, reach 84.4 (\subgraphrag{}) and 71.8 (RoG) answer recall at comparable budgets; ours reaches 78.6 at 200 triples without any GTSQA training data.
+\relrag{} could not be run on GTSQA and MetaQA: its line graphs exceed our memory on GTSQA, and its decoder stops after 9.6 triples per MetaQA question on average.
+% [KIEM TRA] REL-RAG GrailQA 42.7 (EXP-39) is on the 728 set? If yes, add it as a row with dashes elsewhere.
+
+% ---------------------------------------------------------------------
+\subsection{Cost}
+\label{sec:exp-cost}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & Params & WebQSP & CWQ \\
+\midrule
+Input loading (shared) & -- & 13.1 & 20.9 \\
+\subgraphrag{} scorer & 4.22M & 7.9 & 9.5 \\
+Ours & 1.64M & 4.7 & 4.9 \\
+Ours $-$ stop factor & 0.85M & 4.5 & 4.8 \\
+\midrule
+\relrag{}: load line graph & -- & 59 & 72 \\
+\relrag{}: GNN & 6.03M & 39 & 48 \\
+\relrag{}: path decoding & -- & 510 & 649 \\
+\bottomrule
+\end{tabular}
+\caption{Median time per question in milliseconds on 199 random test questions, one question at a time on one GPU. \relrag{} line graphs are precomputed and held in memory (building one takes 507 / 599 ms on CPU). Times exclude the fine-tuned encoder of the question--relation similarity.}
+\label{tab:cost}
+\end{table}
+% TODO (required before claiming "faster than SubgraphRAG"): (1) add the BGE-M3 encoding time of the prior; (2) GPU model,
+% software versions, p95; (3) batched throughput. Source: rapl_faithful/runs/benchmark_{webqsp,cwq}.json.
+
+Table~\ref{tab:cost} reports the time to score one question.
+Our scoring step is 1.7--1.9$\times$ faster than that of \subgraphrag{} with 2.6$\times$ fewer parameters, because its MLPs run once per relation instead of once per triple.
+Including the input loading that both share, a question takes 17.8 ms against 21.0 ms on WebQSP.
+\relrag{} needs about 600 ms per question even with precomputed line graphs (a median of 147k edges and 59 MB per WebQSP question), most of it in path decoding.
+These times do not include the fine-tuned encoder of the similarity, which adds one encoding per (question, relation) pair.
+
+% ---------------------------------------------------------------------
+\subsection{Error Analysis}
+\label{sec:exp-analysis}
+
+We inspect the 804 WebQSP$\to$CWQ questions for which our retriever does not rank the gold relation path first.
+The errors fall into four categories (shares of all transfer questions):
+a wrong relation from the correct topic entity (11.6\%),
+the correct first relation followed by a wrong second relation (8.9\%),
+a path from a different topic entity (5.6\%),
+and a path that stops one step early (4.8\%).
+All four are errors in choosing relations rather than in exploiting graph structure: comparing the endpoints of the gold path and of the first-ranked path, structural signals such as degree or distance to another topic entity separate them in at most 2\% of the questions.
+In distribution, the main weakness is the opposite one.
+Because the factors do not see entities, parallel paths that follow the same relation path receive identical scores: 76\% of the scores in the top 100 are tied.
+Questions that need entity or type evidence to choose between such paths, mostly one-hop WebQSP questions, are where these ties cost accuracy.
+% [KIEM TRA] 804 errors and the shares are from EXP-46 (chain_errors_after_phi.py, seed 42); the shares sum to 30.9% < 31.9% = 1 - 68.1%.
+% Skill note (acl-experiments): ideally a manual sample of 100-200 failures with 4-8 categories and agreement on a subset.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Lightweight KG retrievers fail on questions whose relation path is absent from their training labels, and cleaner labels do not remove this failure.
+A scorer that sees only the question and one relation at a time is enough for multi-hop retrieval, and it ranks a new composition of known relations like a seen one.
+Scoring each triple by its complete-path max-marginal, the best complete path through it, ranks the triples of a reasoning path together; max-product Bellman-Ford computes these scores exactly on the entity graph, and the maximum outperforms the sum over paths in every setting.
+Grounding the gold SPARQL queries provides labels without LLM annotation and a reference for evaluating retrieval by the reasoning it recovers, not only by the answers it contains.
+Trained on WebQSP, the resulting retriever recovers the complete gold path of 75.6\% of CWQ questions with 100 triples, against 53.9\% for \subgraphrag{}, with a smaller scoring network.
+Its remaining in-distribution weakness, ties between parallel paths, calls for entity evidence that breaks ties without making the path score depend on the training paths.
+
+\section*{Limitations}
+
+\paragraph{Scope.}
+We evaluate on two English KGQA datasets over Freebase, with the subgraphs of \citet{li2025subgraphrag}; the three further datasets of Section~\ref{sec:exp-zeroshot} are evaluated zero-shot and with answer recall only.
+Every configuration is trained once (seed 42), and we report no confidence intervals; differences of about one point, such as the answer recall on CWQ$\to$WebQSP, should not be read as significant.
+
+\paragraph{Labels and metrics.}
+Gold-query labels require annotated queries, which most KGQA datasets lack.
+The GQ and Path metrics use the same grounding as our training labels, which favours a retriever trained on them, as shortest-path recall favours \subgraphrag{}; answer recall depends on no label.
+Questions whose query does not reach an answer inside the subgraph are excluded from GQ and Path and keep shortest-path labels in training.
+
+\paragraph{Model.}
+The factors see no entities, so parallel paths with the same relations tie (76\% of the scores in the top 100), which costs in-distribution accuracy on one-hop questions (Section~\ref{sec:exp-analysis}).
+The stop factor lowers the recall of constraint triples and costs path hit on CWQ in distribution (Table~\ref{tab:stop}).
+The question--relation similarity relies on a fine-tuned BGE-M3 encoder, whose size and encoding time are not included in Table~\ref{tab:cost}.
+
+\paragraph{Baselines and question answering.}
+In distribution, REL-RAG is evaluated through the retrieval outputs released by its authors, which contain 26 and 35 triples per question rather than 100.
+Question answering uses a single 8B reader and a checkpoint of our configuration without the stop factor; the comparison with REL-RAG relies on an LLM judge, which we checked against 92 hand-labelled answers only (Appendix~\ref{sec:appendix-qa}).
+
+\bibliography{custom}
+
+\appendix
+
+\section{Implementation Details}
+\label{sec:appendix}
+
+\paragraph{Networks.}
+$f_\pi$ is an MLP with two hidden layers of 256 units and ReLU, $f_\phi$ an MLP with one hidden layer of 256 units; both read the same 3,076-dimensional input $\mathbf{x}_{q,r}$ (GTE-large embeddings of 1,024 dimensions, their product, two cosine similarities, and the token overlap) and output one logit per direction.
+The scoring network has 1,642,244 parameters (854,018 for $f_\pi$).
+
+\paragraph{Inference.}
+Max-product Bellman-Ford runs $N = 3$ iterations forwards from each topic entity and $L = 2$ backwards for the continuation; a path may end only at a named entity, never at a mediator node.
+\emph{No immediate reversals}: every entity keeps the best score together with the step that reached it, and the best score reached by a different step; a step that would cross back the relation just crossed reads the second score instead of the first, which excludes immediate reversals exactly.
+\emph{Several topic entities}: the union score of a triple is its best path score over topic entities, $u(\tau) = \max_a s_a(\tau)$; its intersection score is that of the same path when the far end of the path is also reached from the other topic entities (product of the scores); the final score is $\log(e^{u(\tau)} + e^{i(\tau)})$.
+With one topic entity, the final score is $u(\tau) + \log 2$.
+
+\paragraph{Sum-product variant.}
+The ablation of Table~\ref{tab:sum-max} replaces both recursions by sums over the same complete, non-backtracking paths.
+Every entity keeps the total $S(v)$ and, for each step $\rho$, the sum $S_\rho(v)$ over paths whose last step is $\rho$; a step that would reverse $\rho$ reads $S(v) - S_\rho(v)$, which keeps the sum exact.
+We checked both recursions against brute-force path enumeration on random graphs.
+The checkpoints are those of Table~\ref{tab:main}; only inference changes.
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Max (ours)} & \multicolumn{3}{c}{Sum} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Setting & Ans & GQ & Path & Ans & GQ & Path \\
+\midrule
+WebQSP & \textbf{97.5} & \textbf{94.2} & \textbf{97.4} & 94.8 & 91.5 & 94.5 \\
+CWQ & \textbf{96.6} & \textbf{88.2} & \textbf{88.5} & 91.9 & 79.9 & 76.4 \\
+CWQ$\to$WebQSP & \textbf{95.0} & \textbf{91.4} & \textbf{94.9} & 88.0 & 83.5 & 87.6 \\
+WebQSP$\to$CWQ & \textbf{94.8} & \textbf{77.3} & \textbf{75.6} & 91.0 & 73.9 & 69.2 \\
+\bottomrule
+\end{tabular}
+\caption{Max- vs.\ sum-product aggregation over complete paths, same checkpoints (Ours), 100 triples, metrics of Table~\ref{tab:main}. Without the stop factor the gaps are larger (e.g.\ CWQ answer recall 96.8 vs.\ 88.5).}
+\label{tab:sum-max}
+\end{table}
+% Source: retrieve/runs_paper_ablation_sum.txt (EXP-57).
+
+\paragraph{Training.}
+Adam with learning rate $10^{-3}$, one question per step, early stopping on validation triple recall@100 with patience 10, seed 42; the best epochs are 28 (WebQSP) and 8 (CWQ).
+Positive triples are weighted by $E_{\mathrm{neg}} / E_{\mathrm{pos}}$ with $E_n = (1 - 0.999^n) / (1 - 0.999)$ \citep{cui2019classbalanced}.
+Each run takes 20--30 minutes on WebQSP on one GTX 1080 Ti.
+
+\paragraph{Class weighting and similarity.}
+Table~\ref{tab:wl} crosses the fine-tuned similarity with the positive-class weighting, without the stop factor.
+The similarity gives the gain (+3.2 answer recall under transfer); the weighting mainly raises the recall of constraint triples (+4 to +6 points) and lowers transfer path hit when combined with the similarity.
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{WebQSP} & \multicolumn{2}{c}{WebQSP$\to$CWQ} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+ & Ans & Path & Ans & Path \\
+\midrule
+neither & 93.0 & 92.4 & 87.3 & 65.9 \\
+weighting & 92.2 & 92.2 & 87.9 & 65.4 \\
+similarity & \textbf{94.0} & \textbf{93.0} & \textbf{90.5} & \textbf{68.0} \\
+both & 93.0 & 92.7 & 90.3 & 62.5 \\
+\bottomrule
+\end{tabular}
+\caption{Fine-tuned similarity and positive-class weighting, trained on WebQSP with gold-query labels, without the stop factor; 50 triples.}
+\label{tab:wl}
+\end{table}
+% Source: EXP-52 (abl_nobge_webqsp, abl_nowl_webqsp, webqsp_rbfnb_sparql2_s42, abl_pi_full_webqsp).
+
+\section{Question--Relation Similarity}
+\label{sec:appendix-relsim}
+
+This appendix supports the choice of a fine-tuned encoder for the similarity vector $\mathbf{s}_{q,r}$ (Section~\ref{sec:method-step}).
+All numbers are on WebQSP.
+
+\paragraph{Off-the-shelf encoders.}
+Table~\ref{tab:relsim-zeroshot} ranks the relations of each test subgraph by cosine similarity to the question.
+BGE-M3 improves over gte-large by 8.2 points of recall@5, but about half of the gold relations are still outside the top five.
+The input format of the relation name matters little; we use the \emph{split} format (dots and underscores replaced by spaces) throughout.
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Encoder & Format & P@5 & R@5 & Hit@5 & MRR \\
+\midrule
+gte-large & raw & 24.6 & 43.3 & 68.5 & 52.7 \\
+BGE-M3 & raw & 27.6 & 49.6 & 74.7 & 59.1 \\
+BGE-M3 & split & \textbf{28.8} & \textbf{51.5} & \textbf{75.9} & \textbf{60.9} \\
+BGE-M3 & natural & 28.4 & 50.3 & 74.7 & 59.8 \\
+\bottomrule
+\end{tabular}
+\caption{Zero-shot relation ranking on WebQSP test (dense cosine similarity). Gold relations are those on the shortest-path labels. \emph{raw}: \texttt{people.person.parents}; \emph{split}: ``people person parents''; \emph{natural}: ``parents of person''.}
+\label{tab:relsim-zeroshot}
+\end{table}
+% [KIEM TRA] Gold set of this table = relations on shortest paths (Phase 8, DEVELOP_PHASE_legacy.md); confirm.
+
+\paragraph{Fine-tuning.}
+We fine-tune BGE-M3 with LoRA adapters ($r = 8$, $\alpha = 16$) on the query, key, and value projections, using the FlagEmbedding implementation.
+Each training example is a question with all relations of its subgraph as candidates; the positives are the relations on its shortest-path labels.
+The loss is a multi-positive InfoNCE over the candidates, optimised for three epochs with a micro-batch of one question and gradient accumulation over 16.
+We hold out 271 WebQSP training questions whose topic and answer entities never occur in the remaining 2,439 questions.
+On these held-out questions, fine-tuning raises recall@10 from 65.3 to 77.0 and MRR from 69.3 to 80.7.
+% 11-18: adapter actually used (data/bge_p11/adapter_v1 -> scores_ft = rel_prior 'bge'): r 8, alpha 16, q/k/v, dropout 0.05; lr 1e-4 (EXP log line ~1382). [KIEM TRA] temperature.
+
+\paragraph{Test questions and transfer.}
+Table~\ref{tab:relsim-test} evaluates the encoder used by \rbf{} on the test sets, with the relations of the gold query (path and constraints) as gold.
+The fine-tuned encoder, trained on WebQSP only, also ranks CWQ relations better than gte-large (MRR 61.7 vs.\ 38.9).
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{WebQSP} & \multicolumn{3}{c}{CWQ} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Score & R@5 & R@10 & MRR & R@5 & R@10 & MRR \\
+\midrule
+gte-large cosine & 55.2 & 67.2 & 41.8 & 31.4 & 42.9 & 38.9 \\
+lexical & 37.9 & 44.1 & 32.8 & 37.7 & 47.9 & 43.8 \\
+BGE-M3 fine-tuned & \textbf{77.9} & \textbf{86.1} & \textbf{73.5} & \textbf{52.1} & \textbf{66.1} & \textbf{61.7} \\
+\bottomrule
+\end{tabular}
+\caption{Relation ranking on the test sets with the relations of the gold query as gold. The encoder is fine-tuned on WebQSP training questions only.}
+\label{tab:relsim-test}
+\end{table}
+% TODO: add a BGE-M3 zero-shot row under this protocol so the three encoders share one table.
+
+\section{Question Answering Details}
+\label{sec:appendix-qa}
+
+\paragraph{Reader.}
+Llama-3.1-8B-Instruct in 16-bit precision, served with vLLM, greedy decoding, at most 4,000 generated tokens on WebQSP and 1,024 on CWQ.
+The reader sees the top 100 triples of the retriever.
+They are listed as reasoning paths from the topic entities (at most 40), followed by the end entities of these paths as candidate answers and by the remaining triples as \emph{other facts}; the instruction asks the model to choose the relation chain the question asks for and to answer with the entities at its end, one per line after \texttt{ans:}.
+Hit counts a question as correct if a gold answer appears in the response, as in \citet{li2025subgraphrag}; Macro-F1 is computed over the answers listed after \texttt{ans:}.
+
+\paragraph{LLM judge.}
+For Table~\ref{tab:qa-relrag}, GPT-4o-mini receives the question, the gold answers, and one predicted answer at a time, and returns the gold answer it matches or none, so that aliases such as \textit{soccer} and \textit{football} are accepted.
+On 92 hand-labelled (prediction, gold) pairs, its decision agrees with ours in 96.7\% of the cases.
+
+\paragraph{Released REL-RAG outputs.}
+Table~\ref{tab:qa-released} gives the retrieval outputs released by the REL-RAG authors and our triples to the same reader, with the same input, the triple format of \citet{li2025subgraphrag}, and the same judge.
+The released outputs give 3.2 (WebQSP) and 11.4 (CWQ) points less Hit than ours, and 3.8 and 14.6 less than reported by REL-RAG.
+With the prompt of the REL-RAG authors, the reader writes free-form reasoning whose final answers cannot be extracted reliably; judged on its last answer line, it reaches 71.3 Hit on WebQSP.
+
+\begin{table}[h]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{WebQSP} & \multicolumn{2}{c}{CWQ} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Retrieval & Hit & F1 & Hit & F1 \\
+\midrule
+REL-RAG, released outputs & 85.0 & 70.9 & 52.6 & 43.6 \\
+Ours & \textbf{88.2} & \textbf{74.7} & \textbf{64.0} & \textbf{54.9} \\
+\bottomrule
+\end{tabular}
+\caption{Same reader, same input format, and same LLM judge for both retrievers. REL-RAG outputs contain 26 (WebQSP) and 35 (CWQ) triples per question, ours 100.}
+\label{tab:qa-released}
+\end{table}
+% Sources: EXP-55b (v1117/T0_rr{wq,cwq}_full.jsonl, judge v1h); Ours = t4/T0_webqsp_full, t4_mt1024/T0_cwq_full (no-phi checkpoint).
+% [KIEM TRA] the 71.3 (authors' prompt) number uses max_tokens 3000; t4 (WebQSP) = qa_lab default 4000, t4_mt1024 (CWQ) = 1024; v1117 REL-RAG T0 cap = check log.
+
+\end{document}

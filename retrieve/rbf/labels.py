@@ -5,23 +5,19 @@ is often not the reasoning of the question. The gold query says what the questio
   chain        the predicate chain from the topic entity to the answer variable (WebQSP: InferentialChain)
   constraints  the other patterns of the query (type / entity value / order key), attached to nodes of the chain
 
-Three label versions, each written to exp_qrdde/data/<dataset>/<file>_<split>.pkl as {question id: {...}} with triple
+Two label versions (paper Section "Gold-Query Labels"), each written to retrieve/rbf/data/<dataset>/<file>_<split>.pkl as {question id: {...}} with triple
 indices into that record's (h, r, t) arrays:
   v1  sparql_<split>.pkl    every trail that follows the gold chain from the topic (one trail per end node), plus the
                             constraint triples on its nodes. Trails ending at NON-answers are positives too (in the
                             real query a FILTER, absent from our subgraphs, removes them).
   v2  sparqlv2_<split>.pkl  only the trails that END AT A GOLD ANSWER (+ their constraint triples); triples found only
-                            on trails to non-answers are saved as hard negatives ('neg', unused by default).
-  v3  sparqlv3_<split>.pkl  v2, plus for questions v2 cannot label: a hop walked in the reverse direction when the
-                            declared one has no triple ('flip'), or the gold trails to the deepest node reached plus the
-                            shortest bridges (<= 3 hops) from there to a gold answer ('bridge').
-Questions a version cannot label keep the SP label at training time (qrdde.apply_sparql_labels).
+                            on trails to non-answers are saved as hard negatives ('neg', unused by default). v2 is the paper's default.
+Questions a version cannot label keep the SP label at training time (train_retriever.apply_gold_query_labels).
 
 The same module gives eval.py its gold-query targets on the test split (gold_query_targets).
 
 Usage (CPU only, no LLM):
   python labels.py --dataset webqsp --split train --version v2
-  (v2 needs nothing else; v3 reads the v2 file of the same split, so build v2 first)
 
 Sources:
   WebQSP  relrag/data/webqsp_orig/WebQSP.{train,test}.json, Parses[0]: TopicEntityName, InferentialChain,
@@ -32,16 +28,16 @@ Sources:
 """
 import argparse, collections, json, pickle, re
 
-ROOT = '/home/minhnv/Lab/SubgraphRAG'
-DATA = f'{ROOT}/retrieve/exp_qrdde/data'
+import os
+ROOT = os.environ.get('SGRAG_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')))
+DATA = f'{ROOT}/retrieve/rbf/data'
 WEBQSP_JSON = f'{ROOT}/relrag/data/webqsp_orig'
 CWQ_JSON = f'{ROOT}/relrag/data/cwq_orig'
-LABEL_FILE = {'v1': 'sparql', 'v2': 'sparqlv2', 'v3': 'sparqlv3'}      # data/<ds>/<file>_<split>.pkl
+LABEL_FILE = {'v1': 'sparql', 'v2': 'sparqlv2'}      # data/<ds>/<file>_<split>.pkl
 
 FREEBASE_MID = re.compile(r'^m\.[0-9a-z_]+$')
 TYPE_PREDICATES = ('common.topic.notable_types', 'type.object.type')
 MAX_TRAILS = 5000          # cap on trails kept per hop (a few hub entities explode otherwise)
-MAX_BRIDGE_HOPS = 3        # v3: longest bridge from the chain frontier to a gold answer
 
 
 # ============================================================ 1. read the gold queries
@@ -284,30 +280,13 @@ def walk_all_trails(query, objects, subjects):
     return trails
 
 
-def walk_with_reverse_fallback(query, objects, subjects):
-    """As walk_all_trails, but a hop with no triple in its declared direction is tried in the reverse one (Freebase
-    keeps many relations as reverse pairs). -> (trails reached, number of hops walked, whether a hop was reversed)"""
-    trails, reversed_any = [(query['topic'], [])], False
-    for depth, hop in enumerate(query['chain']):
-        for direction in (hop['direction'], 'rev' if hop['direction'] == 'fwd' else 'fwd'):
-            following = [(nxt, trail + [triple]) for node, trail in trails
-                         for nxt, triple in step(node, hop, direction, objects, subjects)]
-            if following:
-                reversed_any |= direction != hop['direction']
-                break
-        if not following:
-            return trails, depth, reversed_any
-        trails = following[:MAX_TRAILS]
-    return trails, len(query['chain']), reversed_any
-
-
 def object_of(constraint):
     return '?v' if constraint['object'] == '?unmapped' else constraint['object']
 
 
 def constraint_triples(query, nodes, objects, subjects):
     """Triples of the gold constraints touching `nodes`: the predicate matches and the far end equals the constraint
-    object ('?v' = any object). Used by v2, v3."""
+    object ('?v' = any object). Used by v2."""
     found = set()
     for c in query['constraints']:
         obj = object_of(c)
@@ -362,68 +341,15 @@ def label_v2(query, triples, index, gold_answers):
     return {'chain': as_index(chain), 'cons': as_index(cons), 'neg': as_index(neg)}
 
 
-def shortest_bridges(sources, gold_answers, neighbours):
-    """every shortest undirected path (<= MAX_BRIDGE_HOPS) from any source node to the nearest gold answers
-    -> (triples on those paths, the source nodes they start from)"""
-    distance, parents, layer = {s: 0 for s in sources}, collections.defaultdict(list), list(sources)
-    for d in range(1, MAX_BRIDGE_HOPS + 1):
-        next_layer = []
-        for u in layer:
-            for v, triple in neighbours[u]:
-                if v not in distance:
-                    distance[v] = d; next_layer.append(v)
-                if distance[v] == d:
-                    parents[v].append((u, triple))
-        if gold_answers & set(next_layer):
-            break
-        layer = next_layer
-    reached = [g for g in gold_answers if g in distance and distance[g] > 0]
-    if not reached:
-        return set(), set()
-    bridge, starts, stack, seen = set(), set(), list(reached), set(reached)
-    while stack:                                                # walk the parents back to the sources
-        v = stack.pop()
-        if distance[v] == 0:
-            starts.add(v); continue
-        for u, triple in parents[v]:
-            bridge.add(triple)
-            if u not in seen:
-                seen.add(u); stack.append(u)
-    return bridge, starts
-
-
-def label_v3_fallback(query, triples, index, gold_answers):
-    """For a question v2 cannot label: reversed hops ('flip'), or the gold trails to the deepest node reached plus the
-    shortest bridges to a gold answer ('bridge'). None when the chain breaks at hop 1 or no bridge reaches an answer."""
-    objects, subjects = triple_lookup(triples)
-    trails, depth, _ = walk_with_reverse_fallback(query, objects, subjects)
-    to_answers = [trail for end, trail in trails if end in gold_answers] if depth == len(query['chain']) else []
-    if to_answers:
-        kind, chain = 'flip', {t for trail in to_answers for t in trail}
-    elif depth >= 1:
-        neighbours = collections.defaultdict(list)
-        for triple in dict.fromkeys(triples):
-            neighbours[triple[0]].append((triple[2], triple)); neighbours[triple[2]].append((triple[0], triple))
-        bridge, starts = shortest_bridges({end for end, _ in trails}, gold_answers, neighbours)
-        if not bridge:
-            return None
-        kind, chain = 'bridge', {t for end, trail in trails if end in starts for t in trail} | bridge
-    else:
-        return None
-    cons = constraint_triples(query, nodes_of(chain, query['topic']), objects, subjects) - chain
-    return {'chain': sorted(index[t] for t in chain), 'cons': sorted(index[t] for t in cons), 'neg': [], 'kind': kind}
-
-
 def build_labels(dataset, split, version):
     """-> ({question id: label}, number of records, number of records with a gold query)"""
     records = {r['id']: r for r in pickle.load(open(f'{DATA}/{dataset}/{split}.pkl', 'rb'))}
     queries = gold_queries_for(dataset, records)
-    v2_labels = pickle.load(open(f'{DATA}/{dataset}/sparqlv2_{split}.pkl', 'rb')) if version == 'v3' else {}
     labels = {}
-    for qid in (queries if version != 'v3' else records):   # v3 also visits records without a v2 label
+    for qid in queries:
         record, query = records[qid], queries.get(qid)
         triples = subgraph_triples(record)
-        # a triple listed twice in a record maps to ONE index: v2 / v3 were built with its first index, v1 with its last
+        # a triple listed twice in a record maps to ONE index: v2 was built with its first index, v1 with its last
         first_index, last_index = {}, {}
         for k, triple in enumerate(triples):
             first_index.setdefault(triple, k); last_index[triple] = k
@@ -432,16 +358,8 @@ def build_labels(dataset, split, version):
         if version == 'v1':
             if gold_answers:                                    # as built: only questions with an answer in the graph
                 labels[qid] = label_v1(query, triples, index)
-        elif version == 'v2':
-            label = label_v2(query, triples, index, gold_answers)
-            if label is not None:
-                labels[qid] = label
         else:
-            if qid in v2_labels and v2_labels[qid]['chain']:
-                labels[qid] = dict(v2_labels[qid], kind='v2'); continue
-            if query is None or not gold_answers:
-                continue
-            label = label_v3_fallback(query, triples, index, gold_answers)
+            label = label_v2(query, triples, index, gold_answers)
             if label is not None:
                 labels[qid] = label
     return labels, len(records), len(queries)
@@ -490,9 +408,8 @@ def main():
     path = f'{DATA}/{args.dataset}/{LABEL_FILE[args.version]}_{args.split}.pkl'
     pickle.dump(labels, open(path, 'wb'))
     n_with_chain = sum(1 for v in labels.values() if v['chain'])
-    kinds = collections.Counter(v.get('kind') for v in labels.values() if v.get('kind'))
     print(f'{args.dataset} {args.split} {args.version}: {n_records} records, {n_queries} with a parsed gold query, '
-          f'{n_with_chain} labelled with a non-empty chain (the others train on SP)' + (f', by kind {dict(kinds)}' if kinds else ''))
+          f'{n_with_chain} labelled with a non-empty chain (the others train on SP)')
     print(f'-> {path}')
 
 

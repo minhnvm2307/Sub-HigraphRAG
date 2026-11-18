@@ -1,5 +1,5 @@
 """Convert the authors' released RAPL checkpoints (HF TianJun1/RAPL: webqsp.pt, cwq.pt; Trainerv3 state_dict) into
-RelRagRetriever checkpoints, so infer.py can run them unchanged (EXP-31, docs/02 §2.1 P6).
+RelRagRetriever checkpoints, so infer.py can run them unchanged (the "REL-RAG (authors ckpt)" rows of the paper).
 
 Trainerv3 uses PyG GCNConv(add_self_loops=False) with h + hb and no dropout between GCN layers, i.e. the
 code-faithful config (no_self_loops, combine=sum, gnn_dropout=0). GCNConv keeps the bias outside `lin`.

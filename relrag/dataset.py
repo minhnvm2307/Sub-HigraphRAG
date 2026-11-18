@@ -1,7 +1,7 @@
 """Line-graph samples for REL-RAG, built on the fly from the compact records of prepare_data.py.
 
 Node i of the line graph is triple (h_i, r_i, t_i); a directed edge i -> j exists iff t_i == h_j
-(paper Def. 4). Node features follow the original RAPL code: [h_emb | r_emb | t_emb] (3072-d),
+(paper Def. 4). Node features follow the authors' code (RAPL): [h_emb | r_emb | t_emb] (3072-d),
 with zero vectors for non-text (CVT) entities. The full line graph is used (no edge cap).
 """
 import json, os, random, pickle
@@ -10,17 +10,16 @@ import scipy.sparse as sp
 import torch
 import torch.nn.functional as F
 
-ROOT = os.environ.get('RELRAG_ROOT', '/home/minhnv/Lab/SubgraphRAG')
+ROOT = os.environ.get('SGRAG_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')))
 DATA_DIR = f'{ROOT}/relrag/data'
 EMB_DIR = f'{ROOT}/retrieve/data_files/webqsp/emb/gte-large-en-v1.5'
 MEMMAP_DIR = f'{DATA_DIR}/emb_memmap'
 
 
 class MemmapEmbeddings:
-    """Read-only float16 embeddings backed by np.memmap (see make_memmap.py).
+    """Read-only float16 embeddings backed by np.memmap (make_memmap.py).
 
-    Pages live in the reclaimable page cache, so RAM is not pinned per process; this replaced the
-    in-RAM dict that crashed the host twice when combined with DataLoader workers and ollama.
+    Pages live in the reclaimable page cache, so RAM is not pinned per process.
     """
     def __init__(self, split, dataset='webqsp'):
         d = f'{MEMMAP_DIR}/{split}' if dataset == 'webqsp' else f'{DATA_DIR}/{dataset}/emb_memmap/{split}'

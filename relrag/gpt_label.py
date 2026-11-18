@@ -28,7 +28,8 @@ paths; the outcome is the same — no candidate can be matched).
   python gpt_label.py compare --api deepseek --model deepseek-flash --no_reasoning
   (--api deepseek calls api.deepseek.com with DEEPSEEK_API_KEY; --api openrouter with OPENROUTER_API_KEY)
   (batch-capable models only: submit / poll / list)
-The OpenRouter key is read from OPENROUTER_API_KEY or /home/minhnv/Lab/SubgraphRAG/.env and never printed.
+API keys are read from the environment (or a .env file at the repository root) and never printed.
+RAPL/ = a checkout of the authors' released code (RAPL), read for its prompt (RAPL_DIR overrides).
 """
 import argparse, ast, json, os, pickle, re, sys, time
 import networkx as nx
@@ -36,8 +37,9 @@ import numpy as np
 import requests
 import torch
 
-ROOT = '/home/minhnv/Lab/SubgraphRAG'
-OUT_ROOT = f'{ROOT}//relrag/data/labels_gpt4o'
+ROOT = os.environ.get('SGRAG_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')))
+RAPL_DIR = os.environ.get('RAPL_DIR', f'{ROOT}/RAPL')
+OUT_ROOT = f'{ROOT}/relrag/data/labels_gpt4o'
 API = 'https://openrouter.ai/api/v1/batches'
 MODEL = 'openai/gpt-4o'
 
@@ -102,7 +104,7 @@ def candidates(sample, top_k=10):
 
 # ---------------------------------------------------------------- prompt (verbatim from FindRationalPath.py)
 def authors_prompt():
-    tree = ast.parse(open(f'{ROOT}/RAPL/FindRationalPath.py').read())
+    tree = ast.parse(open(f'{RAPL_DIR}/FindRationalPath.py').read())
     s = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
@@ -442,7 +444,7 @@ def sync(a):
 
 
 def compare(a):
-    """Agreement of this labeller with the gpt-4o labels on the questions both answered (EXP-15 categories), split by
+    """Agreement of this labeller with the gpt-4o labels on the questions both answered, split by
     whether the question offers one or several distinct relation paths. Disjoint cases go to compare_disjoint.jsonl
     for reading by hand."""
     bd, d = out_dir(a), run_dir(a)

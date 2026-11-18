@@ -1,4 +1,4 @@
-"""Zero-shot retrieval on the external multi-hop sets (10-27): GTSQA (Wikidata), GrailQA (Freebase, our 728-question
+"""Zero-shot retrieval on the external multi-hop sets (paper Table "zero-shot"): GTSQA (Wikidata), GrailQA (Freebase, our 728-question
 set), MetaQA-3hop (WikiMovies). Retrievers trained on WebQSP or CWQ, never on these sets.
 
 Reads runs/<run>/pred_<ds>_base.pth (infer.py --top_k 200) and data_ext/<ds>/test.pkl. Every test question counts
@@ -8,7 +8,7 @@ Reads runs/<run>/pred_<ds>_base.pth (infer.py --top_k 200) and data_ext/<ds>/tes
   gtR     GTSQA only: recall of the ground-truth answer-subgraph triples (the paper's "GT triple recall")
   gtAll   GTSQA only: every ground-truth triple retrieved
 Groups: all questions; n_hops; GTSQA test_type / n_seeds; GrailQA domain / function.
-  python analysis/external/eval_external.py      -> analysis/external/external_1027.json + tables on stdout
+  python analysis/external/eval_external.py      -> analysis/external/external_results.json + tables on stdout
 """
 import json, os, pickle
 from collections import defaultdict
@@ -16,17 +16,16 @@ from collections import defaultdict
 import numpy as np
 import torch
 
-ROOT = '/home/minhnv/Lab/SubgraphRAG'
-RUNS = f'{ROOT}/retrieve/exp_qrdde/runs'
+ROOT = os.environ.get('SGRAG_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..')))
+RUNS = f'{ROOT}/retrieve/rbf/runs'
 DATASETS = {'gtsqa': 'GTSQA (Wikidata)', 'grailqa_paper': 'GrailQA (Freebase)', 'metaqa3': 'MetaQA-3hop (movies)'}
 RETRIEVERS = {   # name -> {trained on: run}
-    'SubgraphRAG (DDE)': {'webqsp': 'webqsp_dde', 'cwq': 'cwq_dde'},
-    'RBF old best (no phi)': {'webqsp': 'webqsp_rbfnb_bge_wl_sparql2_s42', 'cwq': 'cwq_rbfnb_bge_wl_sparql2_s42'},
-    'RBF + phi (best)': {'webqsp': 'abl_bce_stop_scratch_webqsp', 'cwq': 'abl_bce_stop_scratch_cwq'},
-    'RBF + phi post-tuned': {'cwq': 'stop_frozen_cwq'},
+    'SubgraphRAG': {'webqsp': 'webqsp_dde', 'cwq': 'cwq_dde'},
+    'Ours - stop factor': {'webqsp': 'webqsp_rbfnb_bge_wl_sparql2_s42', 'cwq': 'cwq_rbfnb_bge_wl_sparql2_s42'},
+    'Ours': {'webqsp': 'abl_bce_stop_scratch_webqsp', 'cwq': 'abl_bce_stop_scratch_cwq'},
 }
-K = [20, 50, 100, 200]
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'external_1027.json')
+K = [50, 100, 200, 500]
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'external_results.json')
 
 
 def groups_of(ds, rec):

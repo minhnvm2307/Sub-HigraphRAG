@@ -40,7 +40,7 @@ def get_emb(subset, text_encoder, save_dir, final_file, shard_size=200, skip_mer
         print(f"✅ Merged file already exists at: {final_file}. Skipping.")
         return
 
-    # 🔥 detect shard đã có
+    # skip shards that already exist
     existing = sorted([
         f for f in os.listdir(save_dir)
         if f.startswith("part_") and f.endswith(".pt")
@@ -77,7 +77,7 @@ def get_emb(subset, text_encoder, save_dir, final_file, shard_size=200, skip_mer
             emb_dict = {}
             shard_id += 1
 
-    # save phần còn lại
+    # save the remaining samples
     if emb_dict:
         shard_path = os.path.join(save_dir, f"part_{shard_id}.pt")
         torch.save(emb_dict, shard_path)

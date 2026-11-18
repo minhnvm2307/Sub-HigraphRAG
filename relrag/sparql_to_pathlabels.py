@@ -2,8 +2,8 @@
 'paths:<file>.jsonl', one line {'id', 'paths': [[line-graph node idx, ...], ...]}), so train.py can use them in place
 of the hybrid GPT-4o+DeepSeek rational-path labels (relrag/data/labels_hybrid_gpt4o_deepseek/).
 
-Why not reuse data/<ds>/sparqlv2_<split>.pkl directly: those (retrieve/exp_qrdde/make_sparql_v2.py) are built against
-qrdde's own triple indexing and store an unordered set of triple indices covering every trail ('chain'), not one
+Why not reuse data/<ds>/sparqlv2_<split>.pkl directly: those (retrieve/rbf/labels.py) are built against
+the RBF records' triple indexing and store an unordered set of triple indices covering every trail ('chain'), not one
 ordered sequence per trail. train.py's path_loss (Eq. 8) needs one ordered sequence of line-graph node ids per path,
 walked here over relrag's own (h, t)-deduped triples (prepare_data.py::build_sample).
 
@@ -13,10 +13,12 @@ v2-style filter: keep only trails that END AT A GOLD ANSWER (not every trail on 
   python sparql_to_pathlabels.py webqsp   [--splits train,val]
 """
 import argparse, json, pickle, sys
-sys.path.insert(0, '/home/minhnv/Lab/SubgraphRAG/retrieve/exp_qrdde')
+import os
+ROOT = os.environ.get('SGRAG_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')))
+sys.path.insert(0, f'{ROOT}/retrieve/rbf')
 from labels import cwq_gold_queries, triple_lookup, walk_all_trails, webqsp_gold_queries
 
-D = '/home/minhnv/Lab/SubgraphRAG/relrag/data'
+D = f'{ROOT}/relrag/data'
 
 
 def good_trails(lab, rec):
