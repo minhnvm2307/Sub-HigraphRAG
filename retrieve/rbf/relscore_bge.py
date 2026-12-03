@@ -4,7 +4,7 @@ Encodes every question (max 96 tokens) and every unique relation text ('split' f
 '.' and '_' -> spaces; max 48 tokens) with CLS pooling + L2 normalisation (as FlagEmbedding's M3 dense training), and
 writes the cosine of each question with each of its candidate relations.
 Input: relq/<name>.jsonl rows {id, question, relations}. Output: relq_scores/<name>.pkl = {id: float32 [n_rel]}.
-  python relscore_bge.py --make_inputs data/bge/relq                       # one <dataset>_<split>.jsonl per record file
+  python relscore_bge.py --make_inputs data/bge/relq [--datasets gtsqa]    # one <dataset>_<split>.jsonl per record file
   python relscore_bge.py --adapter <run>/final --inputs data/bge/relq --out data/bge/scores_ft [--base] (base = no adapter)
 train_retriever.py --rel_prior bge reads data/bge/scores_ft/<dataset>_<split>.pkl.
 """
@@ -36,10 +36,22 @@ def encode(model, tok, texts, max_len, bs=128, dev='cuda'):
     return torch.stack(embs)
 
 
-def make_inputs(out_dir, data_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')):
-    """relq/<dataset>_<split>.jsonl from the records of prepare_full.py (relations in the order of rec['relation_list'])"""
+def make_inputs(out_dir, data_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data'), datasets=None):
+    """relq/<dataset>_<split>.jsonl from the records of prepare_full.py (relations in the order of rec['relation_list']),
+    and <name>_test.jsonl for the zero-shot sets (records of train_retriever.load_split: GTSQA relation names without
+    the Wikidata id suffix)"""
+    from train_retriever import EXTERNAL, load_split
     os.makedirs(out_dir, exist_ok=True)
+    for dataset in EXTERNAL:
+        if (datasets and dataset not in datasets) or not os.path.exists(f'{EXTERNAL[dataset]}/test.pkl'):
+            continue
+        with open(f'{out_dir}/{dataset}_test.jsonl', 'w') as f:
+            for rec in load_split(dataset, 'test')[0]:
+                f.write(json.dumps({'id': str(rec['id']), 'question': rec['question'], 'relations': list(rec['relation_list'])}) + '\n')
+        print(f'{dataset}_test.jsonl written', flush=True)
     for dataset in ('webqsp', 'cwq'):
+        if datasets and dataset not in datasets:
+            continue
         for split in ('train', 'val', 'test', 'test_extra'):
             path = f'{data_dir}/{dataset}/{split}.pkl'
             if not os.path.exists(path):
@@ -53,13 +65,14 @@ def make_inputs(out_dir, data_dir=os.path.join(os.path.dirname(os.path.abspath(_
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--make_inputs', default=None, help='write the relq/*.jsonl inputs to this directory and exit')
+    ap.add_argument('--datasets', nargs='*', default=None, help='with --make_inputs: only these datasets (default: all)')
     ap.add_argument('--adapter', default=None); ap.add_argument('--base', action='store_true')
     ap.add_argument('--inputs'); ap.add_argument('--out')
     ap.add_argument('--model', default='BAAI/bge-m3')
     ap.add_argument('--device', default='cuda', help="'cpu' runs fp32 (no autocast)")
     args = ap.parse_args()
     if args.make_inputs:
-        return make_inputs(args.make_inputs)
+        return make_inputs(args.make_inputs, datasets=args.datasets)
     assert args.inputs and args.out, '--inputs and --out are required'
 
     tok = AutoTokenizer.from_pretrained(args.model)

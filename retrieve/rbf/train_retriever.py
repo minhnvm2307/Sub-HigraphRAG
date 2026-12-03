@@ -21,7 +21,7 @@ BGE relation prior (--rel_prior bge): relscore_bge.py scores of the BGE-M3 LoRA 
 Writes <out>/best.pt and <out>/result.json ({'args', 'log': one entry per epoch, 'best_epoch'}). Test retrieval and
 evaluation are separate: infer.py, then retrieve/eval.py. --resume <out>/best.pt --start_epoch N continues a run.
 """
-import argparse, json, os, pickle, random, sys, time
+import argparse, json, os, pickle, random, re, sys, time
 from collections import defaultdict
 import numpy as np
 import torch
@@ -35,6 +35,7 @@ ROOT = f'{REPO}/retrieve'
 RELRAG = f'{REPO}/relrag'                                      # holds the WebQSP / CWQ embedding memmaps (relrag/prepare_data.py)
 DATA = f'{ROOT}/rbf/data'
 EXTERNAL = {name: f'{REPO}/data_ext/{name}' for name in ('grailqa_paper', 'gtsqa', 'metaqa3')}   # zero-shot test sets
+WD_SUFFIX = re.compile(r'\s*\(([^()]*)\)\s*$')   # Wikidata id suffix of a GTSQA relation name, 'educated at (P69)'
 sys.path.insert(0, ROOT)
 from src.model.retriever import DDE
 from src.dataset.retriever import ShardedEmbDict, compute_lexical_score, clean_text
@@ -107,7 +108,10 @@ def load_split(dataset, split, relation_only=False):
             return [], None
         records = pickle.load(open(f'{EXTERNAL[dataset]}/test.pkl', 'rb'))
         for rec in records:                                    # field names of the main datasets
-            rec['entity_names'], rec['relation_list'] = rec.pop('names'), rec.pop('rels')
+            # relation names without the Wikidata id suffix (as in the GTSQA notebook): the lexical score and the BGE
+            # prior read the name only; Freebase / MetaQA names have no suffix
+            rec['entity_names'] = rec.pop('names')
+            rec['relation_list'] = [WD_SUFFIX.sub('', x).strip() for x in rec.pop('rels')]
             rec['label'] = np.zeros(len(rec['h']), np.float32)
             rec.setdefault('n_text', rec['n_ent'])                 # Wikidata / WikiMovies: every entity has a name
         return records, GlobalEmb(f'{EXTERNAL[dataset]}/emb')

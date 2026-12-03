@@ -5,7 +5,7 @@ sample_<i> is matched to the test question id by the question text (fallback: po
 The paper's REL-RAG retrieval rows use the K_80_M_120 outputs (test-set decoding with K = 80 topic triples, M = 120 paths):
   python author_files.py webqsp data/teacher_GPT4o_labels/webqsp-webqsp/K_80_M_120 data/teacher_GPT4o_labels/webqsp_K80_M120.pth
   python author_files.py cwq data/teacher_GPT4o_labels/cwq-cwq/K_80_M_120 data/teacher_GPT4o_labels/cwq_K80_M120.pth
-The .pth ({qid: {'scored_triples': [(h, r, t)] in path order}}) is read by retrieve/eval.py and retrieve/paper_main_table.py."""
+The .pth ({qid: {'scored_triples': [(h, r, t)] in path order}}) is read by retrieve/eval.py and paper/tables/main_table.py."""
 import glob, os, re, sys, pickle
 import torch
 
