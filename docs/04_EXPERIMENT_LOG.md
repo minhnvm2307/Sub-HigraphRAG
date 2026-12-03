@@ -1967,3 +1967,202 @@ Mục tiêu: lặp lại Table 6 của Cattaneo et al. (2511.04473), vốn đo t
 - **Paper:**
   - Bỏ 3 dòng "Triple MLP + similarity" khỏi tab:controlled và bảng appendix relsim-downstream (nguồn của cả hai là code RT đã xoá).
   - Viết lại phần phân tích: so với SubgraphRAG có cùng nhãn GQ, transfer +14.5 (72.8 → 87.3); tổ hợp mới +27.1; relation chưa thấy +28.3.
+- **Bổ sung 11-19 (paper, không chạy lại):** đưa số ablation đã có trong log vào `paper/main_acl.tex`.
+  - **tab:ablation:**
+    - train với mm (EXP-39);
+    - bỏ lexical / bỏ tích z_q⊙z_r (EXP-45);
+    - bỏ similarity fine-tune (tab:wl).
+  - **Đoạn văn mới:**
+    - nb trên GrailQA +2.9 / +3.9 / +4.3 (EXP-39);
+    - quét N / L (EXP-46 E3);
+    - vai trò các input;
+    - objective.
+  - **tab:objective mới (appendix):** loss chain-CE / margin / listwise, φ post-tune so với train chung, các ô CWQ (EXP-46).
+  - **tab:zeroshot:** thêm cột train CWQ và GT-R@200 cho GTSQA, kèm số theo seed và unseen graph type (EXP-47).
+
+## EXP-59 — Kiểm tra fairness, bootstrap CI, viết lại paper theo review (11-19)
+
+- **Mục đích:** làm theo review trong `paper/WRITING_FLOW.md`. Không train lại; chỉ chấm lại các file dự đoán có sẵn.
+- **Script mới:**
+  - `retrieve/paper_controlled_table.py` → `runs_paper_controlled_table.txt`: bảng controlled, chia nhóm câu theo một định nghĩa duy nhất (1,349 / 597 / 745), paired bootstrap B = 2000.
+  - `retrieve/paper_main_ci.py` → `runs_paper_main_ci.txt`: CI cho bảng chính.
+- **Sửa lỗi:** bảng controlled cũ trộn REL-RAG @100 với các dòng khác @50. Đã thay bằng `path_codefaithful{,_sparqlv2}` chấm @50 (90.6 / 61.9 và 90.4 / 57.8).
+- **Fairness:**
+  - *In-distribution:* SubgraphRAG train bằng nhãn GQ đạt WebQSP 96.4 / 95.2 / 96.3, sát Ours (Ans +1.1 [0.3, 2.0], GQ −1.0). Khoảng cách ID trong bảng cũ phần lớn do nhãn.
+  - *Transfer:* cùng nhãn GQ, kiến trúc khác đem lại +14.5 [12.9, 16.2] ansR@50, tổ hợp mới +27.1 [22.8, 31.2], Path@100 +19.6. Cùng nhãn SP: +17.0. Nhãn chỉ thay đổi transfer +0.2 (RBF) / +2.8 (SubgraphRAG).
+  - *Phân rã 21.4 điểm transfer của Ours so với SubgraphRAG:* kiến trúc 17.1, nhãn 0.2, similarity 3.0, φ 1.1.
+- **QA, cùng reader, prompt T0, string match, khử trùng theo id:**
+  - REL-RAG output tác giả công bố: 83.5 / 69.4 (WebQSP), 49.5 / 40.4 (CWQ).
+  - Ours T0: 86.7 / 73.2, 61.2 / 52.2.
+  - Ours P2h: 87.3 / 72.5, 64.1 / 55.0.
+  - CI Hit: Ours T0 − REL-RAG +3.1 [1.4, 5.0] / +11.7 [9.9, 13.4]; P2h − T0 trên CWQ +2.9 [1.5, 4.3].
+- **Paper (`main_acl.tex`):** viết lại toàn bộ thân bài.
+  - Tiêu đề mới: "Beyond Seen Paths: Relation-Factorised Retrieval for KGQA".
+  - Method gồm 4 mục; Proposition chuyển xuống appendix.
+  - Experiments đặt bảng controlled lên đầu. Bảng chính tách khối Matched và khối Reference, chỉ còn Ans / Path (GQ chuyển xuống appendix).
+  - Bảng QA gộp thành 3 panel.
+  - Ablation dạng chuỗi nhân quả; các ablation nhỏ chuyển xuống appendix.
+  - Có Figure 2 (zero-shot theo số hop) và Figure 3 (GrailQA theo domain); script `paper/figs/make_zeroshot_fig.py`.
+  - Nguồn số liệu ghi ở `paper/SOURCES.md`; ghi chú nội bộ đã gỡ khỏi `.tex`.
+  - Bản sao trước khi sửa: scratchpad `main_acl.backup_1119c.tex`.
+
+## EXP-60 — GTSQA train in-domain (checkpoint của user), REL-RAG zero-shot, viết lại Experiments (11-20)
+
+**GTSQA:**
+- Model: `gtsqa_rbf/` (từ `rbf-train.ipynb`, train trên 28,834 câu GTSQA; nhãn là các triple của answer subgraph).
+- φ có trong model nhưng không được train (notebook không có stop loss), nên báo cáo bản tắt φ.
+- Kết quả trên 1,622 câu: ansR@50 / @100 / @200 = 79.5 / 83.0 / 86.3; GT-R@200 81.5; tỷ lệ lấy đủ toàn bộ GT@200 67.1.
+- Paper GTSQA báo SubgraphRAG train in-domain đạt 84.4 / 79.1 @200.
+- Theo test type, ansR@50: in-distribution 86.0, unseen relation 86.3, unseen graph 72.2, cả hai 70.8.
+
+**REL-RAG tái lập, train WebQSP, chấm zero-shot (ansR@50):** GTSQA 38.8, GrailQA 42.7, MetaQA 4.8.
+
+**Paper:**
+- Bảng retrieval thêm cột SynthKGQA (Ans / GT @200); bảng QA thêm cột SynthKGQA (để "--").
+- Contribution còn 2 ý; mục Learning viết lại; bỏ cách dùng từ "gold" / "fairness".
+- Experiments viết lại theo hướng giải thích cơ chế:
+  - figure tổng quát hoá theo nhóm câu (CWQ) và theo test type (GTSQA);
+  - bảng ví dụ (câu Adam Sandler / Robinson);
+  - ví dụ Arizona cho complete paths;
+  - figure theo số hop.
+- Bỏ tab:objective và tab:wl.
+
+## EXP-61 — GTSQA v2 (π + φ + BGE-ft, `rbf-train-v2.ipynb`), figure gap (11-20)
+
+**Notebook v2 (Kaggle):**
+- Dùng lại shard và embedding GTE của v1 qua symlink.
+- φ có loss riêng; prior BGE-ft lấy từ adapter_v1, gộp LoRA thủ công (bản `peft` mới lỗi với torchao 0.10 trên Kaggle).
+- Chọn model theo val recall@100.
+- Best ở epoch 1 (không epoch nào sau đó tốt hơn).
+
+**Kết quả GTSQA test:**
+- Kaggle (1,618 câu): ansR 89.7 / 92.8 / 94.9.
+- Local (1,622 câu): ansR 88.5 / 91.9 / 94.0; GT-R@200 87.6.
+- So với v1 (không φ, không BGE): 79.5 / 83.0 / 86.3.
+- SubgraphRAG train in-domain (paper GTSQA): 84.4 / 79.1 @200.
+
+**Paper:**
+- Cột SynthKGQA của Ours: 94.0 / 87.6.
+- Figure generalisation, panel (a) là gap, với số liệu sau:
+
+  | Retriever | in-dist → transfer | path đã thấy → tổ hợp mới | path đã thấy → relation chưa thấy |
+  |---|---|---|---|
+  | SubgraphRAG | 11.7 | 19.7 | 22.3 |
+  | REL-RAG | 11.9 | 39.2 | 40.7 |
+  | Ours | 1.8 | 5.6 | 6.6 |
+
+- Figure theo hop chuyển sang dạng cột.
+- Abstract viết lại theo kiểu REL-RAG, lấy gap làm điểm nhấn.
+
+## EXP-62 — REL-RAG chỉ dùng checkpoint của tác giả (11-21)
+
+**Quy tắc của user:** REL-RAG chỉ được dùng checkpoint của tác giả. Lý do: checkpoint đó decode lại khớp với các file retrieval mà tác giả đã chia sẻ.
+
+**Thay đổi:**
+- **Table 3 (controlled), dòng REL-RAG:** bản tái lập `path_codefaithful{,_sparqlv2}` → `authors_ckpt/webqsp_model`, path_bf, 100 triple.
+
+**Kết quả Ans@50:**
+
+| Mục | path đã thấy | tổ hợp mới | relation chưa thấy |
+|---|---|---|---|
+| REL-RAG, checkpoint tác giả (path_bf; WebQSP 89.9, W→C 66.8, Path@100 47.6) | 89.9 | 44.5 | 43.3 |
+| REL-RAG, decode của tác giả (path_free, ~69 triple) | 92.5 | 37.6 | 42.2 |
+| SubgraphRAG | 80.8 | 61.1 | 58.5 |
+
+- REL-RAG − SubgraphRAG trên nhóm tổ hợp mới: −16.6, CI [−21.5, −12.0].
+- **Không đúng kỳ vọng "REL-RAG hơn SubgraphRAG trên nhóm novel/unseen"; giữ nguyên số thật.**
+- Paper giải thích: decoder của REL-RAG dựa vào toàn bộ path đã đi và học lúc nào dừng từ các path WebQSP (phần lớn 1–2 hop), nên dừng sớm trên chuỗi dài của CWQ. Nó vẫn transfer tốt theo chiều CWQ→WebQSP (95.8).
+
+**Gap trong figure, REL-RAG (checkpoint tác giả):** 11.9 / 45.4 / 46.6.
+
+**Đã bỏ khỏi paper:** REL-RAG tái lập trên GTSQA / GrailQA / MetaQA (figure test type, figure theo hop, figure domain, tab:zeroshot-full). Checkpoint của tác giả chưa được chạy trên ba tập này.
+
+## EXP-63 — Nhãn v1 và v2: RBF có học được trail nào kết thúc ở đáp án không? (11-23)
+
+- **Câu hỏi (WRITING_FLOW, Appendix nhãn):** v1 và v2 chỉ khác nhau ở việc trail của chuỗi relation đúng kết thúc ở đáp án hay ở thực thể khác. Phần nào của RBF dùng được thông tin này?
+- **Thiết lập:**
+  - Tập câu: CWQ test có nhãn v2 với `neg` khác rỗng, tức chuỗi đúng còn đi tới các thực thể khác: 1,649 câu (614 câu 1 topic entity, 1,035 câu nhiều topic entity). WebQSP chỉ có 370 câu, trong đó 16 câu nhiều seed.
+  - So điểm cao nhất trên trail tới đáp án với điểm cao nhất trên các trail khác. Hoà nghĩa là |Δ log score| < 1e-4.
+  - Chạy CPU, không tốn API. Script: `retrieve/rbf/analysis/label_trails.py`.
+- **Kết quả CWQ** (tỉ lệ câu %, Ahead / Tie / Behind):
+
+  | Run | Nhãn | 1 seed | Nhiều seed |
+  |---|---|---|---|
+  | `cwq_dde` (SubgraphRAG) | SP | 42.8 / 1.1 / 56.0 | 48.2 / 1.4 / 50.3 |
+  | `dde_v2_cwq` (SubgraphRAG) | v2 | 38.8 / 5.4 / 55.9 | 49.6 / 0.9 / 49.6 |
+  | `cwq_rbfnb_sparql_s42` (RBF, GTE) | v1 | 9.8 / 89.1 / 1.1 | 64.8 / 29.8 / 5.4 |
+  | `cwq_rbfnb_sparql2_s42` (RBF, GTE) | v2 | 11.7 / 87.3 / 1.0 | 66.5 / 30.1 / 3.4 |
+  | `abl_bce_stop_scratch_cwq` (Ours) | v2 | 3.4 / 93.3 / 3.3 | 66.7 / 26.6 / 6.8 |
+
+- **Kết quả WebQSP** (1 seed, n=354): RBF v1 / v2 / Ours hoà 89.5 / 89.5 / 94.4%.
+- **Đọc kết quả:**
+  - π không nhìn thực thể, nên với câu 1 seed các trail có cùng chuỗi relation hoà điểm, bất kể train bằng v1 hay v2.
+  - Nhãn của φ chỉ bật khi bước cuối đi vào đáp án, nên giống nhau ở v1 và v2.
+  - Chỉ thành phần intersection, khi câu có nhiều seed (ràng buộc là một topic entity, ví dụ Mustang), mới đưa trail đáp án lên trước. Thành phần này không có tham số, nên tác dụng như nhau ở cả v1 và v2.
+  - SubgraphRAG không hoà nhưng chỉ ở mức ngẫu nhiên (39–50%), kể cả khi train bằng v2.
+  - Kết luận: v1 so với v2 gần như không ảnh hưởng RBF. Khác biệt đáng kể nằm ở SP so với nhãn từ query.
+- **Đã đưa vào paper:** đoạn "What RBF can learn from v2" và `tab:label-trails` (Appendix C).
+
+## EXP-64 — Transfer từ GTSQA sang 4 tập khác; điền SubgraphRAG GQ trên CWQ (11-23)
+
+- **Checkpoint GTSQA:** `gtsqa_rbf_v2/best.pt` (notebook Kaggle, cấu hình paper). Nạp khớp với `Scorer('rbfonly', rel_prior='bge', stop=True)`. Chấm bằng `rbf/infer.py` vào `runs/gtsqa_rbf_v2_local`, chạy CPU rồi GPU.
+- **Chấm lại GTSQA bằng repo thấp hơn notebook:**
+  - Ans@200 / Triple@200: repo 91.4 / 85.8, notebook 94.0 / 87.6.
+  - Nguyên nhân: feature lexical của repo tính trên tên relation Wikidata còn hậu tố "(P58)". Bỏ hậu tố thì lên 91.8; phần chênh còn lại nhiều khả năng do điểm BGE của GTSQA.
+  - Paper vẫn dùng số của notebook (`runs/gtsqa_rbf_v2/pred_gtsqa_base.pth`).
+  - Tên relation Freebase / MetaQA không có hậu tố nên số transfer không bị ảnh hưởng.
+- **GTSQA đầy đủ (notebook), Ans / Triple:** @50 88.5 / 81.2; @100 91.9 / 84.8; @200 94.0 / 87.6. Hit@200 95.0, đủ toàn bộ triple 75.8.
+- **Ma trận transfer** (`retrieve/paper_transfer_matrix.py`, Ans@50 / @200), Ours train GTSQA:
+  - WebQSP 85.8 / 95.3, CWQ 83.2 / 93.0, GrailQA 74.7 / 82.7, MetaQA-3 50.5 / 70.2.
+  - Để so: SubgraphRAG C→W 82.2 / 92.9, W→C 70.0 / 87.7.
+- **`tab:labels`, SubgraphRAG GQ trên CWQ** (`dde_v2_cwq`): ansR@50 87.1, PathHit@50 76.6.
+
+## EXP-65 — Đồng nhất budget của paper về K = 100 (11-24)
+- **Lý do:** review ACL thấy số chủ lực lẫn giữa @50 và @100. Main text giờ dùng K = 100 (GTSQA K = 200); `tab:ablation` và `tab:inputs` vẫn @50 vì run position-bit không còn checkpoint.
+- **`tab:controlled` @100** (`retrieve/paper_controlled_table.py`, thêm khối K = 100), WebQSP / W→C / seen / novel / unseen:
+  - SubgraphRAG SP 94.4 / 79.6 / 87.9 / 72.8 / 69.1; GQ 96.4 / 81.4 / 95.3 / 69.9 / 62.6.
+  - REL-RAG (ckpt tác giả) 95.2 / 74.1 / 94.4 / 55.6 / 50.7.
+  - RBF SP GTE 95.2 / 92.1 / 94.8 / 91.9 / 88.1; GQ GTE 96.4 / 92.7 / 97.2 / 90.9 / 87.6; GQ BGE 96.8 / 94.1 / 96.3 / 91.7 / 92.6.
+  - Ours 97.5 / 94.8 / 97.6 / 93.5 / 92.0.
+  - Khoảng cách seen → novel: SubgraphRAG 15.1, REL-RAG 38.8, Ours 4.1. Bootstrap: Ours − SubgraphRAG trên novel @100 +20.7 [+17.1, +24.2].
+- **`tab:labels` @100** (Ans / PathHit), SubgraphRAG SP lấy run của mình: path hit in-distribution +6.0 đến +8.0, transfer Ans tối đa +1.8.
+- **Transfer @100 / @200** (`paper_transfer_matrix.py`): Ours train WebQSP → GTSQA 73.7, GrailQA 74.4, MetaQA 60.2 (SubgraphRAG 41.2 / 48.3 / 33.7). Ours train GTSQA → WebQSP 91.0, CWQ 88.2.
+- **GTSQA theo loại test, Ans@200, train GTSQA:** in-dist 96.7, unseen relation 97.6, unseen graph 90.1, cả hai 93.8.
+- REL-RAG W→C Ans@100 đúng là 74.1 (paper ghi 74.0).
+
+## EXP-66 — Repo tái lập đúng số GTSQA; dọn script bảng của paper (11-24)
+
+- **Sửa lỗi:** `train_retriever.load_split` bỏ hậu tố Wikidata ("educated at (P69)" → "educated at") khỏi tên relation của các tập ngoài, giống notebook GTSQA. `relscore_bge.py --make_inputs` giờ tạo input cho cả các tập ngoài (dùng tên đã làm sạch). Đã dựng lại `data/bge/scores_ft/gtsqa_test.pkl`; bản cũ backup trong scratchpad.
+- **GTSQA-trained** (`rbf/infer.py --run gtsqa_rbf_v2_local --top_k 200`): Ans@50/100/200 88.5 / 91.9 / 94.0, Triple@200 87.6. Khớp notebook; chỉ Triple@100 là 84.7 so với 84.8 (chênh fp16 của BGE). `eval_external.py` giờ đọc `gtsqa_rbf_v2_local`.
+- **Transfer Ours → GTSQA thay đổi** (trước đây chạy với tên còn hậu tố), Ans@100 / @200:
+  - W→GTSQA: 73.7 / 78.6 → 77.7 / 83.1.
+  - C→GTSQA: 73.8 / 79.5 → 77.1 / 82.7.
+  - Ours − stop factor, W→GTSQA: 58.6 / 65.0 → 63.5 / 69.0.
+  - Theo số hop (W, @100): 72.3 / 81.4 / 79.0 / 76.0.
+  - Paper đã cập nhật: §4.5, `tab:zeroshot-full`, các hình `zeroshot_hops`, `gtsqa_iso`, `gtsqa_groups`. GrailQA và MetaQA không đổi (tên relation không có hậu tố).
+- **Script bảng:** `retrieve/paper_*.py` → `paper/tables/{main_table,ablation_sum,controlled_table,main_ci,transfer_matrix}.py`; output → `paper/tables/out/*.txt`; `paper/tables_to_md.py` → `paper/tables/tables_to_md.py`.
+
+## EXP-67 — Appendix: paired bootstrap và phân tích lỗi trên transfer (11-24)
+
+- **CI (`paper/tables/main_ci.py`, K=100).** Thêm Ours − SubgraphRAG (GQ, `dde_v2_cwq`): CWQ Ans +3.7 [+2.8, +4.7], CWQ→WebQSP +5.3 [+4.0, +6.6]. Hai so sánh này được thêm vào cuối script để các khoảng tin cậy cũ giữ nguyên.
+- **Phân tích lỗi (`paper/tables/error_analysis.py`)**, WebQSP→CWQ @100, tính trên 2,848 câu:
+
+  | | Câu sai | Không có trail gold | Sai bước đầu | Sai bước sau | Song song |
+  |---|---|---|---|---|---|
+  | Ours | 152 (5.3%) | 41 | 70 | 40 | 1 |
+  | SubgraphRAG | 663 (23.3%) | 88 | 221 | 289 | 65 |
+
+  - Không trường hợp "song song" nào bị cắt do hoà điểm đúng ở vị trí thứ 100.
+- **Paper:** thêm appendix "Significance and Error Analysis" (`tab:ci`, `tab:errors`); §4.2 và §4.3 mỗi mục thêm 1 câu trỏ tới appendix.
+
+## EXP-68 — QA với GPT-4o-mini (OpenRouter), P2h, retrieval Ours full config (11-28)
+
+- **Cấu hình:** giống các lượt Llama: P2h, top 100, temperature 0, seed 0, max_tokens 4000 (WebQSP) / 1024 (CWQ, wq2cwq), có lượt repair.
+- **Retrieval:** `abl_bce_stop_scratch_{webqsp,cwq}`, tức Ours có φ. Lưu ý: các dòng Llama trong `tab:qa` dùng checkpoint không có φ.
+- **Kết quả** (string matching, `qa.py score`), Hit / Macro-F1:
+  - WebQSP: 91.4 / 78.2 (Llama P2h: 87.3 / 72.5).
+  - CWQ: 68.0 / 60.3 (Llama: 64.1 / 55.0).
+  - WebQSP→CWQ: 65.4 / 57.4 (Llama: 60.7 / 51.7).
+- **Chi phí:** khoảng $4.25 (số dư OpenRouter $5.51 → $1.26). Pilot dự báo $2.74; dự báo thấp vì số dư OpenRouter cập nhật chậm sau pilot.
+- **Output:** `reason/results/gpt4omini/P2h_{webqsp,cwq,wq2cwq}.jsonl` (kèm `.calls.jsonl`).
+- **Chưa chạy LLM judge** cho GPT-4o-mini: ước khoảng $1–1.5, sát số dư còn lại.

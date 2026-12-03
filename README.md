@@ -26,14 +26,16 @@ retrieve/
   rbf/train_retriever.py        training of RBF and of the SubgraphRAG baseline (--feat dde)
   rbf/infer.py                  top-500 triples of every test question
   rbf/abl_sum_product.py        sum- vs max-product ablation (test time)
-  rbf/ext_data.py               zero-shot test sets (GTSQA, GrailQA, MetaQA-3hop); rbf/analysis/external/eval_external.py
-  eval.py                       retrieval metrics; paper_main_table.py, paper_ablation_sum.py: paper tables
+  rbf/ext_data.py               GTSQA, GrailQA, MetaQA-3hop test sets; rbf/analysis/external/eval_external.py scores them
+  eval.py                       retrieval metrics
 relrag/                         REL-RAG: reproduction, the authors' checkpoints, the authors' released outputs
 reason/
   qa.py                         LLM reader (T0 / P2 / P2h prompts), Hit and Macro-F1
   llm_judge.py                  LLM-judge scoring
   preprocess/build_gtsqa_labels.py   GTSQA labels
-paper/                          paper sources
+gtsqa_rbf_v2/                   GTSQA training notebook (paper configuration on the GTSQA training split)
+paper/                          paper sources; paper/tables/*.py build the paper tables (outputs in paper/tables/out),
+                                paper/figs/make_*.py the figures
 docs/                           experiment log (Vietnamese)
 ```
 
@@ -59,7 +61,15 @@ python train_retriever.py --dataset webqsp --feat rbfonly --labels v2 --pos_weig
     --out runs/abl_bce_stop_scratch_webqsp
 python infer.py --run abl_bce_stop_scratch_webqsp --dataset cwq
 cd .. && python eval.py -d cwq -p Ours=rbf/runs/abl_bce_stop_scratch_webqsp/pred_cwq_base.pth --subset true
-python paper_main_table.py
+cd .. && python paper/tables/main_table.py && cd retrieve
+
+# GTSQA / GrailQA / MetaQA-3hop (data_ext/<name>/test.pkl from rbf/ext_data.py). GTSQA relation names are read without
+# their Wikidata id suffix ('educated at (P69)' -> 'educated at'), as in the GTSQA notebook.
+cd rbf && python relscore_bge.py --make_inputs data/bge/relq_ext --datasets gtsqa grailqa_paper metaqa3
+python relscore_bge.py --adapter ../data_files/bge_ft/runs/v1_dense_entity_disjoint/final --inputs data/bge/relq_ext --out data/bge/scores_ft
+python infer.py --run gtsqa_rbf_v2_local --dataset gtsqa --top_k 200     # gtsqa_rbf_v2_local/best.pt = notebook checkpoint
+python infer.py --run abl_bce_stop_scratch_webqsp --dataset gtsqa
+cd analysis/external && python eval_external.py && cd ../../..
 
 # question answering (OpenAI-compatible server, e.g. vLLM with meta-llama/Llama-3.1-8B-Instruct)
 cd ../reason
